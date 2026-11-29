@@ -21,6 +21,7 @@ type EventRow = {
   venue: string;
   date: Date;
   poster_url: string;
+  banner_url: string;
   description: string;
   status: string;
   sales_start_at: Date | null;
@@ -168,8 +169,8 @@ export const backofficeService = {
     if (windowError) return fail(400, windowError, "VALIDATION_ERROR");
     if (!(await this.artistExists(input.artist_id))) return fail(400, "artist_id: artist not found", "VALIDATION_ERROR");
     const [event] = await sql<EventRow[]>`
-      INSERT INTO events (created_by, artist_id, title, category, venue, date, poster_url, description, sales_start_at, sales_end_at)
-      VALUES (${adminId}, ${input.artist_id}, ${input.title}, ${input.category}, ${input.venue}, ${new Date(input.date)}, ${input.poster_url}, ${input.description},
+      INSERT INTO events (created_by, artist_id, title, category, venue, date, poster_url, banner_url, description, sales_start_at, sales_end_at)
+      VALUES (${adminId}, ${input.artist_id}, ${input.title}, ${input.category}, ${input.venue}, ${new Date(input.date)}, ${input.poster_url}, ${input.banner_url ?? ""}, ${input.description},
               ${toDate(input.sales_start_at)}, ${toDate(input.sales_end_at)})
       RETURNING *
     `;
@@ -189,7 +190,8 @@ export const backofficeService = {
 
     const [event] = await sql<EventRow[]>`
       UPDATE events SET artist_id = ${input.artist_id}, title = ${input.title}, category = ${input.category},
-        venue = ${input.venue}, date = ${new Date(input.date)}, poster_url = ${input.poster_url}, description = ${input.description},
+        venue = ${input.venue}, date = ${new Date(input.date)}, poster_url = ${input.poster_url},
+        banner_url = ${input.banner_url ?? current.banner_url}, description = ${input.description},
         sales_start_at = ${salesStart}, sales_end_at = ${salesEnd}, updated_at = now()
       WHERE id = ${id}
       RETURNING *

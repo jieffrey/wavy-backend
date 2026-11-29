@@ -17,6 +17,8 @@ export const eventSchema = z
     venue: z.string(),
     date: z.string(),
     poster_url: z.string(),
+    // landscape (mis. 1920x1080); opsional supaya klien lama tetap jalan, undefined saat update = tidak diubah
+    banner_url: z.string().optional(),
     description: z.string(),
     sales_start_at: salesDate,
     sales_end_at: salesDate,
