@@ -12,6 +12,7 @@ import adminRoutes from "./modules/admin/admin.routes";
 import paymentRoutes from "./modules/payment/payment.routes";
 import { backstageAccountRoutes, organizerAuthRoutes } from "./modules/backstage/account.routes";
 import backofficeRoutes from "./modules/backoffice/backoffice.routes";
+import uploadRoutes from "./modules/upload/upload.routes";
 import { backstageAuth, type AppEnv } from "./middleware/auth.middleware";
 
 const app = new Hono();
@@ -43,6 +44,7 @@ app.route("/api/v1/backstage", backstageAccountRoutes); // /login publik, /me* d
 const backstage = new Hono<AppEnv>();
 backstage.use("*", backstageAuth);
 backstage.route("/", backofficeRoutes);
+backstage.route("/", uploadRoutes);
 app.route("/api/v1/backstage", backstage);
 app.route("/api/v1/admin", adminRoutes);
 app.route("/api/v1", paymentRoutes);
