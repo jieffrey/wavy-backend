@@ -291,3 +291,37 @@ describe("validasi event", () => {
     expect(okRes.status).toBe(200);
   });
 });
+
+// ---------------------------------------------------------------------------
+// 6. Poster (portrait) + banner (landscape)
+// ---------------------------------------------------------------------------
+describe("banner_url event", () => {
+  test("disimpan saat create, dipertahankan kalau tidak dikirim saat update, ikut di /concerts & /homepage", async () => {
+    const { admin, artistId } = await createEventWithCategory();
+    const banner = "https://img.test/banner-1920x1080.jpg";
+    const created = await call("POST", "/admin/events", admin.token, eventBody({ artist_id: artistId, poster_url: "https://img.test/p.jpg", banner_url: banner }));
+    expect(created.status).toBe(201);
+    expect(created.body.banner_url).toBe(banner);
+    const id = created.body.id;
+
+    // klien lama (tanpa banner_url) tidak menghapus banner
+    const kept = await call("PUT", `/admin/events/${id}`, admin.token, eventBody({ artist_id: artistId, title: "Ganti judul" }));
+    expect(kept.status).toBe(200);
+    expect(kept.body.banner_url).toBe(banner);
+    // string kosong = banner dihapus
+    const cleared = await call("PUT", `/admin/events/${id}`, admin.token, eventBody({ artist_id: artistId, banner_url: "" }));
+    expect(cleared.body.banner_url).toBe("");
+
+    await call("PUT", `/admin/events/${id}`, admin.token, eventBody({ artist_id: artistId, banner_url: banner }));
+    await sql`INSERT INTO ticket_categories (event_id, name, price, quota) VALUES (${id}, 'Reguler', 100000, 10)`;
+    // /homepage hanya 6 event terdekat: jadikan event ini yang paling dekat
+    await sql`UPDATE events SET status = 'published', date = now() + interval '1 minute' WHERE id = ${id}`;
+    const list = await call("GET", "/concerts");
+    expect(list.body.find((c: { id: number }) => c.id === id)?.banner_url).toBe(banner);
+    const home = await call("GET", "/homepage");
+    expect(home.body.featured_events.find((c: { id: number }) => c.id === id)?.banner_url).toBe(banner);
+    // tanpa banner_url di body create -> kosong
+    const noBanner = await call("POST", "/admin/events", admin.token, eventBody({ artist_id: artistId }));
+    expect(noBanner.body.banner_url).toBe("");
+  });
+});

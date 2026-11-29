@@ -32,6 +32,7 @@ type OrderViewRow = OrderRow & {
   event_title: string | null;
   category_name: string | null;
   poster_url: string | null;
+  banner_url: string | null;
   event_date: Date | null;
   venue: string | null;
 };
@@ -47,7 +48,7 @@ type EventSalesRow = SalesWindow & { now: Date; remaining: number };
 
 // LEFT JOIN: order lama tetap tampil walau event/kategorinya sudah tidak ada
 const orderViewColumns = () => sql`
-  o.*, e.title AS event_title, tc.name AS category_name, e.poster_url, e.date AS event_date, e.venue
+  o.*, e.title AS event_title, tc.name AS category_name, e.poster_url, e.banner_url, e.date AS event_date, e.venue
 `;
 const orderViewFrom = () => sql`
   FROM orders o

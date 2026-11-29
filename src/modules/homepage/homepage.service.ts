@@ -10,6 +10,7 @@ type FeaturedRow = SalesWindow & {
   venue: string;
   date: Date;
   poster_url: string;
+  banner_url: string;
   artist_name: string;
   remaining_ticket: number;
   now: Date;
@@ -20,7 +21,7 @@ export const homepageService = {
     // remaining_ticket memakai rumus kuota yang sama dengan /concerts & POST /orders,
     // supaya angka dan sales_status tidak saling bertentangan
     const featured = await sql<FeaturedRow[]>`
-      SELECT e.id, e.title, e.category, e.venue, e.date, e.poster_url,
+      SELECT e.id, e.title, e.category, e.venue, e.date, e.poster_url, e.banner_url,
         e.status, e.sales_start_at, e.sales_end_at, now() AS now,
         a.name AS artist_name,
         (SELECT COALESCE(SUM(${remainingQuotaSql(sql)}), 0)::int FROM ticket_categories tc WHERE tc.event_id = e.id) AS remaining_ticket

@@ -10,6 +10,7 @@ type ConcertRow = {
   venue: string;
   date: Date;
   poster_url: string;
+  banner_url: string;
   status: string;
   artist_name: string;
   min_price: string | null;
@@ -62,7 +63,7 @@ type ReviewRow = {
 export const concertService = {
   async list(category?: string, q?: string): Promise<Result<(ConcertRow & { sales_status: SalesStatus })[]>> {
     const rows = await sql<(ConcertRow & { now: Date })[]>`
-        SELECT e.id, e.title, e.category, e.venue, e.date, e.poster_url, e.status,
+        SELECT e.id, e.title, e.category, e.venue, e.date, e.poster_url, e.banner_url, e.status,
                e.sales_start_at, e.sales_end_at, now() AS now,
                a.name AS artist_name,
                (SELECT MIN(tc.price) FROM ticket_categories tc WHERE tc.event_id = e.id) AS min_price,
