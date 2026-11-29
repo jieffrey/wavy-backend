@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { signTicket } from "../src/modules/ticket/ticket.service";
+import { newTicketCode, signQr } from "../src/utils/ticket-signing";
 import {
   call,
   createCustomer,
@@ -9,7 +9,8 @@ import {
   sql,
 } from "./helpers";
 
-const errorOf = (code: string) => ({ error: { code, message: expect.any(String) } });
+// v3: error boleh membawa detail tambahan (field, scanned_at, ...)
+const errorOf = (code: string) => ({ error: expect.objectContaining({ code, message: expect.any(String) }) });
 
 const categoryBody = (quota: number, extra: Record<string, unknown> = {}) => ({
   name: "Reguler",
@@ -32,22 +33,19 @@ const eventBody = (extra: Record<string, unknown> = {}) => ({
 });
 
 // tiket paid + QR untuk event; expSeconds negatif = QR sudah kedaluwarsa
-async function insertTicket(eventId: number, categoryId: number, expSeconds = 3600) {
+async function insertTicket(eventId: number, categoryId: number) {
   const customer = await createCustomer();
   const [order] = await sql<{ id: number }[]>`
     INSERT INTO orders (customer_id, event_id, ticket_category_id, quantity, total_price, status, expires_at, created_at, paid_at)
     VALUES (${customer.id}, ${eventId}, ${categoryId}, 1, 100000, 'paid', now(), now(), now())
     RETURNING id
   `;
-  const qr = signTicket({
-    uid: crypto.randomUUID(),
-    event_id: eventId,
-    exp: Math.floor(Date.now() / 1000) + expSeconds,
-  });
+  const code = newTicketCode();
+  const qr = signQr(code, eventId);
   const [ticket] = await sql<{ id: number }[]>`
-    INSERT INTO tickets (order_id, qr_code, owner_id) VALUES (${order.id}, ${qr}, ${customer.id}) RETURNING id
+    INSERT INTO tickets (order_id, code, qr_code, owner_id) VALUES (${order.id}, ${code}, ${qr}, ${customer.id}) RETURNING id
   `;
-  return { qr, ticketId: ticket.id, orderId: order.id };
+  return { qr, code, ticketId: ticket.id, orderId: order.id };
 }
 
 // ---------------------------------------------------------------------------
@@ -175,21 +173,26 @@ describe("POST /admin/scan/validate", () => {
     expect(results.filter((r) => r.status === 409).length).toBe(3);
   });
 
-  test("QR bukan JWT -> 400 INVALID_QR; QR kedaluwarsa -> 400 QR_EXPIRED", async () => {
+  test("QR bukan format WV1 / tanda tangan diubah -> 400 INVALID_QR; Input kode -> valid", async () => {
     const { admin, eventId, categoryId } = await createEventWithCategory();
-    const invalid = await call("POST", "/admin/scan/validate", admin.token, { qr_code: "bukan-jwt" });
+    const invalid = await call("POST", "/admin/scan/validate", admin.token, { qr_code: "bukan-qr" });
     expect(invalid.status).toBe(400);
     expect(invalid.body).toEqual(errorOf("INVALID_QR"));
 
-    const { qr } = await insertTicket(eventId, categoryId, -60);
-    const expired = await call("POST", "/admin/scan/validate", admin.token, { qr_code: qr });
-    expect(expired.status).toBe(400);
-    expect(expired.body).toEqual(errorOf("QR_EXPIRED"));
+    const { qr, code } = await insertTicket(eventId, categoryId);
+    const [head, payload, sig] = qr.split(".");
+    const forged = `${head}.${payload}.${sig.startsWith("A") ? "B" : "A"}${sig.slice(1)}`;
+    const bad = await call("POST", "/admin/scan/validate", admin.token, { qr_code: forged });
+    expect(bad.body.error).toMatchObject({ code: "INVALID_QR", reason: "signature" });
+
+    const byCode = await call("POST", "/admin/scan/validate", admin.token, { code: code.toLowerCase(), event_id: eventId });
+    expect(byCode.status).toBe(200);
+    expect(byCode.body.ticket.code).toBe(code);
   });
 
   test("QR valid tapi tiket tidak ada -> 404 TICKET_NOT_FOUND", async () => {
     const { admin, eventId } = await createEventWithCategory();
-    const qr = signTicket({ uid: crypto.randomUUID(), event_id: eventId, exp: Math.floor(Date.now() / 1000) + 3600 });
+    const qr = signQr(newTicketCode(), eventId);
     const res = await call("POST", "/admin/scan/validate", admin.token, { qr_code: qr });
     expect(res.status).toBe(404);
     expect(res.body).toEqual(errorOf("TICKET_NOT_FOUND"));
@@ -208,7 +211,8 @@ describe("POST /admin/scan/validate", () => {
   test("event sudah lewat -> 400 EVENT_ENDED", async () => {
     const { admin, eventId, categoryId } = await createEventWithCategory();
     const { qr } = await insertTicket(eventId, categoryId);
-    await sql`UPDATE events SET date = now() - interval '1 hour' WHERE id = ${eventId}`;
+    // v3: event dianggap selesai 24 jam setelah `date` (PLAN-v3 §7.3); scan 1 jam setelah mulai masih boleh
+    await sql`UPDATE events SET date = now() - interval '25 hours' WHERE id = ${eventId}`;
     const res = await call("POST", "/admin/scan/validate", admin.token, { qr_code: qr });
     expect(res.status).toBe(400);
     expect(res.body).toEqual(errorOf("EVENT_ENDED"));

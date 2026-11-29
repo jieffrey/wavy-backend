@@ -6,9 +6,9 @@ import { expireByCategory, expireByCustomer, expireOrder } from "../../utils/ord
 import { midtrans, midtransConfig, MidtransError } from "../payment/midtrans.client";
 import { applyMidtransStatus, isSettled } from "../payment/payment.service";
 import { remainingQuotaSql } from "../../utils/quota";
-import { categorySalesStatus, salesError, salesStatus, type SalesWindow } from "../../utils/sales-status";
+import { categoryStatus, salesError, salesStatus, type CategoryWindow, type SalesWindow } from "../../utils/sales-status";
 
-type CategoryRow = { id: number; event_id: number; name: string; price: string; quota: number; sold: number };
+type CategoryRow = CategoryWindow & { id: number; event_id: number; name: string; price: string; quota: number; sold: number };
 type OrderRow = {
   id: number;
   customer_id: number;
@@ -44,7 +44,7 @@ const profileOf = (c: { id: number; email: string; name: string | null; phone: s
   ...c,
   needs_name: !c.name?.trim(),
 });
-type EventSalesRow = SalesWindow & { now: Date; remaining: number };
+type EventSalesRow = SalesWindow & { now: Date; organizer_status: string };
 
 // LEFT JOIN: order lama tetap tampil walau event/kategorinya sudah tidak ada
 const orderViewColumns = () => sql`
@@ -63,13 +63,16 @@ export const customerService = {
   async createOrder(customerId: number, input: OrderInput): Promise<Result<OrderRow>> {
     return sql.begin(async (tx): Promise<Result<OrderRow>> => {
       const [event] = await tx<EventSalesRow[]>`
-        SELECT e.status, e.sales_start_at, e.sales_end_at, now() AS now,
-               (SELECT COALESCE(SUM(${remainingQuotaSql(tx)}), 0)::int
-                FROM ticket_categories tc WHERE tc.event_id = e.id) AS remaining
-        FROM events e WHERE e.id = ${input.event_id}
+        SELECT e.status, e.sales_start_at, e.sales_end_at, now() AS now, o.status AS organizer_status
+        FROM events e JOIN organizers o ON o.id = e.organizer_id
+        WHERE e.id = ${input.event_id}
       `;
       if (!event) return fail(404, "event not found");
-      const status = salesStatus(event, event.remaining, event.now);
+      // EO suspended: event disembunyikan & order baru ditolak; tiket yang sudah terbit tetap berlaku (keputusan §11 D)
+      if (event.organizer_status !== "active")
+        return fail(409, "ticket sales for this event are suspended", "ORGANIZER_SUSPENDED");
+      // tahap 1: tenggat & status event (kuota dicek per kategori di bawah, setelah lock)
+      const status = salesStatus(event, 1, event.now);
       if (status !== "open") {
         const { message, code } = salesError(event, status);
         return fail(409, message, code);
@@ -80,13 +83,21 @@ export const customerService = {
       `;
       if (!cat) return fail(404, "ticket category not found");
       if (cat.event_id !== input.event_id) return fail(400, "ticket category does not belong to event");
+      if (!cat.is_active) return fail(409, "this ticket category is not available", "CATEGORY_INACTIVE");
 
       await expireByCategory(tx, cat.id);
       const [{ remaining }] = await tx<{ remaining: number }[]>`
         SELECT ${remainingQuotaSql(tx)} AS remaining FROM ticket_categories tc WHERE tc.id = ${cat.id}
       `;
-      if (categorySalesStatus(status, remaining) === "sold_out")
-        return fail(409, "tickets in this category are sold out", "QUOTA_EXCEEDED");
+      // tahap 2: periode kategori (irisan dengan tenggat event) dan sisa kuota kategori
+      const catStatus = categoryStatus(event, cat, remaining, event.now);
+      if (catStatus === "sold_out") return fail(409, "tickets in this category are sold out", "QUOTA_EXCEEDED");
+      if (catStatus !== "open")
+        return fail(409, "this ticket category is not on sale right now", "CATEGORY_NOT_ON_SALE", {
+          sales_status: catStatus,
+          sales_start_at: cat.sales_start_at,
+          sales_end_at: cat.sales_end_at,
+        });
       if (input.quantity > remaining)
         return fail(409, `not enough tickets available (remaining ${remaining})`, "QUOTA_EXCEEDED");
 

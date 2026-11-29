@@ -5,9 +5,12 @@ import type { AppEnv } from "../../middleware/auth.middleware";
 import { customerAuth } from "../../middleware/auth.middleware";
 import { ticketController } from "./ticket.controller";
 import { transferSchema } from "./ticket.schema";
+import { publicKeys } from "../../utils/ticket-signing";
 
 const ticketRoutes = new Hono<AppEnv>();
 
+// publik: public key Ed25519 untuk verifikasi QR offline di app staff (didaftarkan sebelum /tickets/:id)
+ticketRoutes.get("/tickets/public-key", (c) => c.json({ keys: publicKeys() }));
 ticketRoutes.get("/tickets", customerAuth, ticketController.list);
 ticketRoutes.get("/tickets/:id", customerAuth, ticketController.get);
 ticketRoutes.post(

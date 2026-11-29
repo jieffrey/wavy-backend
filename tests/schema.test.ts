@@ -14,13 +14,13 @@ const rejects = async (q: Promise<unknown>, pattern: RegExp) => {
 };
 
 describe("skema v2", () => {
-  test("tabel role EO & waiting room tidak ada; schema_migrations mencatat 001", async () => {
+  test("waiting room & favorit EO tetap tidak ada; schema_migrations mencatat 001 dan 002", async () => {
     const rows = await sql<{ t: string | null }[]>`
-      SELECT to_regclass(x) AS t FROM unnest(ARRAY['public.organizers','public.favorite_organizers','public.waiting_room','public.waiting_list']) AS x
+      SELECT to_regclass(x) AS t FROM unnest(ARRAY['public.favorite_organizers','public.waiting_room','public.waiting_list']) AS x
     `;
     expect(rows.every((r) => r.t === null)).toBe(true);
-    const [m] = await sql<{ file: string }[]>`SELECT file FROM schema_migrations WHERE version = '001'`;
-    expect(m.file).toBe("001_init.sql");
+    const files = (await sql<{ file: string }[]>`SELECT file FROM schema_migrations ORDER BY version`).map((m) => m.file);
+    expect(files).toEqual(["001_init.sql", "002_roles_v3.sql"]);
   });
 
   test("FK komposit: order dengan kategori milik event lain ditolak database", async () => {
@@ -78,10 +78,10 @@ describe("skema v2", () => {
 
     const [ticket] = await sql<{ qr_code: string }[]>`SELECT qr_code FROM tickets WHERE order_id = ${orderId}`;
     expect((await call("POST", "/admin/scan/validate", ev.admin.token, { qr_code: ticket.qr_code })).status).toBe(200);
-    const [scanned] = await sql<{ scanned_at: Date | null; scanned_by: number }[]>`
-      SELECT scanned_at, scanned_by FROM tickets WHERE qr_code = ${ticket.qr_code}
+    const [scanned] = await sql<{ scanned_at: Date | null; scanned_by_admin: number }[]>`
+      SELECT scanned_at, scanned_by_admin FROM tickets WHERE qr_code = ${ticket.qr_code}
     `;
     expect(scanned.scanned_at).toBeInstanceOf(Date);
-    expect(scanned.scanned_by).toBe(ev.admin.id);
+    expect(scanned.scanned_by_admin).toBe(ev.admin.id);
   });
 });

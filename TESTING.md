@@ -6,7 +6,8 @@ Dokumen ini untuk testing manual seluruh endpoint. Base URL: `http://localhost:1
 
 ```bash
 bun install
-# isi .env (PORT, DATABASE_URL, JWT_SECRET, SMTP_*, MIDTRANS_*)
+# isi .env (PORT, DATABASE_URL, JWT_SECRET, SMTP_*, MIDTRANS_*, TICKET_SIGNING_*, CLOUDINARY_*, WEB_URL)
+bun scripts/gen-ticket-key.ts           # sekali: kunci Ed25519 QR tiket -> salin ke .env
 bun scripts/migrate.ts                  # terapkan db/migrations/*.sql yang belum jalan (idempotent)
 bun scripts/migrate.ts --status         # lihat migration yang tertunda
 bun scripts/create-admin.ts --email ... --name ... --password ...   # admin pertama (lihat di bawah)
@@ -20,9 +21,13 @@ bun run typecheck           # cek tipe
 - Setiap file yang dijalankan dicatat di tabel `schema_migrations`. File yang sudah di-merge **tidak diedit**; perubahan = file baru.
 - `bun scripts/db-reset.ts` = reset total (kosongkan semua data kecuali admin). Tanpa argumen hanya dry-run;
   jalan sungguhan butuh `--confirm=<nama-database>`. Langkah lengkap untuk Neon ada di laporan v2 / `wavy-next/docs/PLAN-v2.md` §5.
-- `bun scripts/seed-demo-v2.ts` = data demo **fiktif** (5 artis rekaan, 5 konser: open, upcoming, sold out, closed, draft;
-  2 customer `demo.pembeli*@example.com`). Tanpa argumen dry-run; tulis butuh `--confirm=<nama-database>`.
-  Tidak pernah dijalankan otomatis dan menolak jalan bila data demo sudah ada.
+- `bun scripts/seed-demo-v3.ts` = data demo **fiktif** 4 role (PLAN-v3 §8): admin demo, EO Wavy Official +
+  "Gelombang Kreatif" (aktif) + "Nada Senja Organizer" (pending), 2 staff per EO aktif (ditugaskan), 8 event
+  (tayang dengan kategori berakhir/terbuka/nonaktif/belum dibuka, sold out, closed, berakhir, hari ini dengan tiket
+  sudah discan + 1 scan ganda, draft), 3 pelanggan `demo.pembeli*@example.com` dengan order paid/pending/expired/cancelled.
+  Butuh `TICKET_SIGNING_KEY` yang sama dengan backend. Kata sandi akun demo dibuat acak dan **hanya dicetak di output**.
+  Tanpa argumen dry-run; tulis butuh `--confirm=<nama-database>`. Tidak pernah otomatis; menolak jalan bila data demo sudah ada.
+- Setelah `db-reset`, tabel `organizers` berisi satu baris bawaan **Wavy Official** (dibuat migration 002, tidak bisa login).
 
 ### Membuat / mengganti akun admin
 
@@ -65,8 +70,27 @@ Semua route yang butuh login memakai `Authorization: Bearer <token>`:
 
 | Role | Claim di JWT | Header token dari |
 |------|--------------|-------------------|
-| Admin | `admin_id` | `POST /admin/login` |
+| Admin | `typ: backstage, role: admin, sub` | `POST /backstage/login {role:"admin"}` (alias `POST /admin/login`) |
+| EO | `typ: backstage, role: organizer, sub` | `POST /backstage/login {role:"organizer"}` (EO aktif saja) |
+| Staff | `typ: staff, sub, scope: full\|sync` | `POST /staff/login` (12 jam; staff nonaktif dapat `scope: sync` 1 jam) |
 | Customer | `customer_id` | `POST /auth/verify-otp` |
+
+Token admin lama `{ admin_id }` masih diterima. Status EO & staff dibaca dari DB di setiap request
+(suspend / nonaktif langsung berlaku). Daftar endpoint v3 lengkap: `wavy-next/docs/PLAN-v3.md` §3.
+
+### Ringkas endpoint v3
+
+| Grup | Endpoint |
+|---|---|
+| Daftar EO | `POST /auth/organizer/register` → `POST /auth/organizer/verify-email` (OTP) → tunggu admin; `POST /auth/organizer/resend-otp` |
+| Akun backstage | `GET/PATCH /backstage/me`, `POST /backstage/me/password` |
+| Backstage (EO = miliknya, admin = semua, `?organizer_id=`) | `/backstage/events[?tab=upcoming\|ended\|draft&q=]`, `/backstage/events/:id/{publish,close-sales,reopen-sales,images,images/order,terms,lineup,tickets,stats/visitors,stats/checkin,staff,scan-conflicts,ticket-categories}`, `/backstage/ticket-categories/:id[/active]`, `/backstage/event-images/:id`, `/backstage/artists`, `/backstage/orders[/export?format=csv\|xlsx]`, `/backstage/staff`, `/backstage/scan/validate {qr_code\|code, event_id}`, `/backstage/uploads/sign`, `/backstage/dashboard` |
+| Admin saja | `/admin/organizers[?status=]`, `/admin/organizers/:id/{approve,reject,suspend,unsuspend}`, `/admin/users?type=organizer\|customer\|staff`, `/admin/platform/stats` |
+| Staff (mobile) | `/staff/me`, `/staff/events`, `/staff/events/:id/manifest`, `/staff/events/:id/stats`, `POST /staff/sync` |
+| Publik | `GET /tickets/public-key` |
+
+Bagian di bawah ini masih memakai path `/admin/...` lama untuk kelola event; path itu tetap berlaku untuk admin dan
+sama dengan `/backstage/...`.
 
 Contoh: `curl -H "Authorization: Bearer eyJ..." ...`
 

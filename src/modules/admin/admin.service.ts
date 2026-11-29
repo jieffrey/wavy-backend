@@ -1,14 +1,13 @@
 import bcrypt from "bcryptjs";
-import jwt from "jsonwebtoken";
 import { sql } from "../../db/client";
 import { ok, fail, type Result } from "../../types/result";
 import { expireAll } from "../../utils/order-expiry";
+import { signBackstage } from "../../middleware/auth.middleware";
 
 export type OrderStatus = "pending_payment" | "paid" | "expired" | "rejected" | "refunded" | "cancelled";
 
 type AdminRow = { id: number; name: string; email: string; password: string };
 
-const sign = (payload: object) => jwt.sign(payload, process.env.JWT_SECRET!, { expiresIn: "24h" });
 
 export const adminService = {
   async login(
@@ -18,7 +17,7 @@ export const adminService = {
     const [admin] = await sql<AdminRow[]>`SELECT * FROM admins WHERE email = ${email}`;
     if (!admin || !(await bcrypt.compare(password, admin.password))) return fail(401, "invalid email or password");
     return ok({
-      access_token: sign({ admin_id: admin.id }),
+      access_token: signBackstage("admin", admin.id),
       admin: { id: admin.id, name: admin.name, email: admin.email },
     });
   },

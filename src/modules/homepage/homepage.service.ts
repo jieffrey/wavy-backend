@@ -1,7 +1,7 @@
 import { sql } from "../../db/client";
 import { ok } from "../../types/result";
-import { remainingQuotaSql } from "../../utils/quota";
-import { salesStatus, type SalesWindow } from "../../utils/sales-status";
+import { categoryStatesSql } from "../../utils/quota";
+import { eventStatusOf, type CategoryState, type SalesWindow } from "../../utils/sales-status";
 
 type FeaturedRow = SalesWindow & {
   id: number;
@@ -12,7 +12,8 @@ type FeaturedRow = SalesWindow & {
   poster_url: string;
   banner_url: string;
   artist_name: string;
-  remaining_ticket: number;
+  organizer_name: string;
+  cats: CategoryState[];
   now: Date;
 };
 
@@ -23,18 +24,19 @@ export const homepageService = {
     const featured = await sql<FeaturedRow[]>`
       SELECT e.id, e.title, e.category, e.venue, e.date, e.poster_url, e.banner_url,
         e.status, e.sales_start_at, e.sales_end_at, now() AS now,
-        a.name AS artist_name,
-        (SELECT COALESCE(SUM(${remainingQuotaSql(sql)}), 0)::int FROM ticket_categories tc WHERE tc.event_id = e.id) AS remaining_ticket
+        a.name AS artist_name, o.name AS organizer_name,
+        ${categoryStatesSql(sql)} AS cats
       FROM events e
       JOIN artists a ON a.id = e.artist_id
+      JOIN organizers o ON o.id = e.organizer_id AND o.status = 'active'
       WHERE e.status = 'published' AND e.date >= now()
       ORDER BY e.date ASC
       LIMIT 6
     `;
-    const featured_events = featured.map(({ now, status, sales_start_at, sales_end_at, ...e }) => ({
-      ...e,
-      sales_status: salesStatus({ status, sales_start_at, sales_end_at }, e.remaining_ticket, now),
-    }));
+    const featured_events = featured.map(({ now, status, sales_start_at, sales_end_at, cats, ...e }) => {
+      const { sales_status, remaining } = eventStatusOf({ status, sales_start_at, sales_end_at }, cats, now);
+      return { ...e, remaining_ticket: remaining, sales_status };
+    });
     const popular_artists = await sql`
       SELECT a.id, a.name, a.genre, a.photo_url, COUNT(fa.id)::int AS follower_count
       FROM artists a

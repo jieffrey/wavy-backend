@@ -1,8 +1,11 @@
 import { describe, expect, mock, test } from "bun:test";
 
 // OTP tidak dikirim ke SMTP sungguhan saat test
+// (fungsi email lain tetap yang asli, supaya file test lain yang memakai mailer.send tidak ikut rusak)
 const sentTo: string[] = [];
+const realEmail = await import("../src/utils/email");
 mock.module("../src/utils/email", () => ({
+  ...realEmail,
   sendOtpEmail: async (to: string) => {
     sentTo.push(to);
   },

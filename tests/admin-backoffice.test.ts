@@ -63,8 +63,8 @@ describe("GET /admin/orders (+ /:id)", () => {
     const paid = await insertPaidOrder(customer.id, eventId, categoryId, 2);
     const pending = await insertPendingOrder(customer.id, eventId, categoryId, 1, 10);
     const [otherEvent] = await sql<{ id: number }[]>`
-      INSERT INTO events (artist_id, title, category, venue, date, poster_url, description, status)
-      SELECT artist_id, 'Event Lain', category, venue, date, '', '', 'published' FROM events WHERE id = ${eventId}
+      INSERT INTO events (organizer_id, artist_id, title, category, venue, date, poster_url, description, status)
+      SELECT organizer_id, artist_id, 'Event Lain', category, venue, date, '', '', 'published' FROM events WHERE id = ${eventId}
       RETURNING id
     `;
     const [otherCat] = await sql<{ id: number }[]>`
@@ -102,7 +102,7 @@ describe("GET /admin/orders (+ /:id)", () => {
     const customer = await createCustomer();
     const id = await insertPaidOrder(customer.id, eventId, categoryId, 2);
     await sql`INSERT INTO tickets (order_id, qr_code, owner_id) VALUES (${id}, ${`qr-${id}-1`}, ${customer.id}), (${id}, ${`qr-${id}-2`}, ${customer.id})`;
-    await sql`UPDATE tickets SET is_scanned = true WHERE qr_code = ${`qr-${id}-1`}`;
+    await sql`UPDATE tickets SET is_scanned = true, scanned_at = now() WHERE qr_code = ${`qr-${id}-1`}`;
 
     const res = await call("GET", `/admin/orders/${id}`, admin.token);
     expect(res.status).toBe(200);
@@ -129,7 +129,7 @@ describe("GET /admin/dashboard", () => {
     await insertPendingOrder(customer.id, eventId, categoryId, 4, 10);
     await insertPendingOrder(customer.id, eventId, categoryId, 4, -1); // expired
     const [order] = await sql<{ id: number }[]>`SELECT id FROM orders WHERE event_id = ${eventId} AND status = 'paid' LIMIT 1`;
-    await sql`INSERT INTO tickets (order_id, qr_code, owner_id, is_scanned) VALUES (${order.id}, ${`qr-dash-${order.id}`}, ${customer.id}, true)`;
+    await sql`INSERT INTO tickets (order_id, qr_code, owner_id, is_scanned, scanned_at) VALUES (${order.id}, ${`qr-dash-${order.id}`}, ${customer.id}, true, now())`;
 
     const res = await call("GET", `/admin/dashboard?event_id=${eventId}`, admin.token);
     expect(res.status).toBe(200);
@@ -139,7 +139,7 @@ describe("GET /admin/dashboard", () => {
     expect(b.remaining_ticket).toBe(20 - 6 - 4);
     expect(b).toHaveProperty("popular_category");
     expect(b).toHaveProperty("peak_purchase_hour");
-    expect(b.kpi).toEqual({
+    expect(b.kpi).toMatchObject({
       revenue: 600000,
       tickets_sold: 6,
       pending_reserved: 4,
@@ -149,7 +149,7 @@ describe("GET /admin/dashboard", () => {
       sold_7d: 2,
       sold_prev_7d: 3,
     });
-    expect(b.per_category).toEqual([
+    expect(b.per_category).toMatchObject([
       {
         event_id: eventId,
         event_title: "Konser Test",

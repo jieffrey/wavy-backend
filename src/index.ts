@@ -10,6 +10,14 @@ import notificationRoutes from "./modules/notification/notification.routes";
 import homepageRoutes from "./modules/homepage/homepage.routes";
 import adminRoutes from "./modules/admin/admin.routes";
 import paymentRoutes from "./modules/payment/payment.routes";
+import { backstageAccountRoutes, organizerAuthRoutes } from "./modules/backstage/account.routes";
+import backofficeRoutes from "./modules/backoffice/backoffice.routes";
+import uploadRoutes from "./modules/upload/upload.routes";
+import { backstageStaffRoutes, staffRoutes } from "./modules/staff/staff.routes";
+import { backstageAuth, type AppEnv } from "./middleware/auth.middleware";
+
+if (!process.env.TICKET_SIGNING_KEY)
+  console.warn("[wavy] TICKET_SIGNING_KEY belum di-set: tiket tidak bisa diterbitkan. Jalankan bun scripts/gen-ticket-key.ts");
 
 const app = new Hono();
 
@@ -25,6 +33,7 @@ app.use(
 
 app.get("/health", (c) => c.json({ status: "ok" }));
 
+app.route("/api/v1/auth/organizer", organizerAuthRoutes);
 app.route("/api/v1/auth", authRoutes);
 app.route("/api/v1", customerRoutes);
 app.route("/api/v1", concertRoutes);
@@ -33,6 +42,16 @@ app.route("/api/v1", reviewRoutes);
 app.route("/api/v1", favoriteRoutes);
 app.route("/api/v1", notificationRoutes);
 app.route("/api/v1", homepageRoutes);
+app.route("/api/v1/backstage", backstageAccountRoutes); // /login publik, /me* dengan backstageAuth
+
+// Backstage EO & admin: semua data di-scope per EO di service (PLAN-v3 §3.2)
+const backstage = new Hono<AppEnv>();
+backstage.use("*", backstageAuth);
+backstage.route("/", backofficeRoutes);
+backstage.route("/", uploadRoutes);
+backstage.route("/", backstageStaffRoutes);
+app.route("/api/v1/backstage", backstage);
+app.route("/api/v1/staff", staffRoutes); // app mobile petugas gate
 app.route("/api/v1/admin", adminRoutes);
 app.route("/api/v1", paymentRoutes);
 

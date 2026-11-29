@@ -21,3 +21,12 @@ export const activePendingSql = (db: Db) => db`
 export const remainingQuotaSql = (db: Db) => db`
   GREATEST(tc.quota - tc.sold - ${activePendingSql(db)}, 0)::int
 `;
+
+// JSON array kategori per event untuk eventStatusOf (utils/sales-status.ts).
+// Fragment SQL: tabel events WAJIB ber-alias `e`; subquery memakai alias `tc`.
+export const categoryStatesSql = (db: Db) => db`
+  (SELECT COALESCE(json_agg(json_build_object(
+      'is_active', tc.is_active, 'sales_start_at', tc.sales_start_at, 'sales_end_at', tc.sales_end_at,
+      'remaining', ${remainingQuotaSql(db)})), '[]'::json)
+   FROM ticket_categories tc WHERE tc.event_id = e.id)
+`;

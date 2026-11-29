@@ -22,7 +22,7 @@ export const authService = {
   async sendOtp(email: string): Promise<Result<{ message: string }>> {
     const [recent] = await sql<{ c: number }[]>`
       SELECT COUNT(*)::int AS c FROM otp_codes
-      WHERE email = ${email} AND created_at > LOCALTIMESTAMP - interval '5 minutes'
+      WHERE purpose = 'customer_login' AND email = ${email} AND created_at > LOCALTIMESTAMP - interval '5 minutes'
     `;
     if (recent.c >= 3) return fail(429, "too many OTP requests, try again later");
     const [existing] = await sql<CustomerRow[]>`SELECT id FROM customers WHERE email = ${email}`;
@@ -42,7 +42,7 @@ export const authService = {
     if (!rateLimit(`verify:${email}`, 5, 10 * 60 * 1000)) return fail(429, "too many attempts, try again later");
     const [otp] = await sql<OtpRow[]>`
       SELECT * FROM otp_codes
-      WHERE email = ${email} AND code = ${code} AND used = false
+      WHERE purpose = 'customer_login' AND email = ${email} AND code = ${code} AND used = false
         AND expires_at > LOCALTIMESTAMP
       ORDER BY created_at DESC
       LIMIT 1
