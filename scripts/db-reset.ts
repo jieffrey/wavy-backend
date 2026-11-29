@@ -1,4 +1,5 @@
-// Reset database ke skema v2 (db/migrations/*.sql) dan KOSONGKAN semua data kecuali akun admin.
+// Reset database ke skema terbaru (db/migrations/*.sql) dan KOSONGKAN semua data kecuali akun admin.
+// (Migration 002 membuat satu baris organizers bawaan "Wavy Official"; baris itu memang ada setelah reset.)
 // Menulis ke database di DATABASE_URL (.env = Neon). Tidak pernah dipanggil test atau script lain.
 //
 //   bun scripts/db-reset.ts                      -> dry-run: tampilkan target, jumlah baris, admin yang dipertahankan
@@ -9,7 +10,7 @@
 //   2. DROP SCHEMA public CASCADE; CREATE SCHEMA public
 //   3. jalankan semua db/migrations/*.sql
 //   4. kembalikan admin dengan id yang sama, majukan sequence id
-//   5. verifikasi: semua tabel 0 baris kecuali admins & schema_migrations
+//   5. verifikasi: semua tabel 0 baris kecuali admins, schema_migrations, dan organizers = 1 (Wavy Official)
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sql } from "../src/db/client";
@@ -91,7 +92,11 @@ async function main() {
 
   const after = await tableCounts();
   printCounts("\nSetelah reset:", after);
-  const dirty = after.filter((c) => c.rows > 0 && !["admins", "schema_migrations"].includes(c.table));
+  // baris bawaan migration: organizers berisi tepat Wavy Official
+  const seeded: Record<string, number> = { organizers: 1 };
+  const dirty = after.filter(
+    (c) => !["admins", "schema_migrations"].includes(c.table) && c.rows !== (seeded[c.table] ?? 0)
+  );
   const [{ n: adminCount }] = await sql<{ n: number }[]>`SELECT COUNT(*)::int AS n FROM admins`;
   if (dirty.length || adminCount !== admins.length) {
     console.error(`Verifikasi GAGAL: ${dirty.map((d) => d.table).join(", ") || `admin ${adminCount}/${admins.length}`}`);
