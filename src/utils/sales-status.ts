@@ -43,3 +43,58 @@ export function salesError(
         : { message: "ticket sales are closed for this event", code: "SALES_CLOSED" };
   }
 }
+
+// ---------------------------------------------------------------------------
+// v3: periode & aktif per kategori (PLAN-v3 §1.3). Jendela efektif kategori =
+// [GREATEST(event.sales_start_at, cat.sales_start_at), LEAST(event.sales_end_at, cat.sales_end_at)]
+// (NULL = tanpa batas), jadi kategori tidak pernah dijual di luar tenggat event.
+// ---------------------------------------------------------------------------
+export type CategorySalesStatus = SalesStatus | "inactive";
+
+export type CategoryWindow = {
+  is_active: boolean;
+  sales_start_at: Date | null;
+  sales_end_at: Date | null;
+};
+
+const later = (a: Date | null, b: Date | null) => (!a ? b : !b ? a : a > b ? a : b);
+const earlier = (a: Date | null, b: Date | null) => (!a ? b : !b ? a : a < b ? a : b);
+
+export const effectiveWindow = (event: SalesWindow, cat: CategoryWindow) => ({
+  start: later(event.sales_start_at, cat.sales_start_at),
+  end: earlier(event.sales_end_at, cat.sales_end_at),
+});
+
+// Urutan: inactive > closed > upcoming > sold_out > open
+export function categoryStatus(event: SalesWindow, cat: CategoryWindow, remaining: number, now: Date): CategorySalesStatus {
+  if (!cat.is_active) return "inactive";
+  const { start, end } = effectiveWindow(event, cat);
+  return salesStatus({ status: event.status, sales_start_at: start, sales_end_at: end }, remaining, now);
+}
+
+// Status event = agregat kategori aktif: ada yang open -> open; ada yang upcoming -> upcoming;
+// ada yang sold_out -> sold_out; selain itu closed. Tanpa kategori aktif -> rumus lama dengan sisa 0.
+export function eventStatusFromCategories(event: SalesWindow, statuses: CategorySalesStatus[], now: Date): SalesStatus {
+  const base = salesStatus(event, 1, now);
+  if (base === "closed") return "closed";
+  const active = statuses.filter((s): s is SalesStatus => s !== "inactive");
+  if (!active.length) return salesStatus(event, 0, now);
+  if (active.includes("open")) return "open";
+  if (active.includes("upcoming")) return "upcoming";
+  if (active.includes("sold_out")) return "sold_out";
+  return "closed";
+}
+
+export type CategoryState = CategoryWindow & { remaining: number };
+
+// Bentuk JSON kategori per event untuk query daftar (lihat categoryStatesSql).
+export function eventStatusOf(event: SalesWindow, cats: CategoryState[] | null, now: Date) {
+  const list = (cats ?? []).map((c) => ({
+    ...c,
+    sales_start_at: c.sales_start_at ? new Date(c.sales_start_at) : null,
+    sales_end_at: c.sales_end_at ? new Date(c.sales_end_at) : null,
+  }));
+  const statuses = list.map((c) => categoryStatus(event, c, c.remaining, now));
+  const remaining = list.reduce((n, c, i) => n + (statuses[i] === "inactive" ? 0 : c.remaining), 0);
+  return { sales_status: eventStatusFromCategories(event, statuses, now), remaining };
+}

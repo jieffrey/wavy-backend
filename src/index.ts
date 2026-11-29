@@ -11,6 +11,8 @@ import homepageRoutes from "./modules/homepage/homepage.routes";
 import adminRoutes from "./modules/admin/admin.routes";
 import paymentRoutes from "./modules/payment/payment.routes";
 import { backstageAccountRoutes, organizerAuthRoutes } from "./modules/backstage/account.routes";
+import backofficeRoutes from "./modules/backoffice/backoffice.routes";
+import { backstageAuth, type AppEnv } from "./middleware/auth.middleware";
 
 const app = new Hono();
 
@@ -35,7 +37,13 @@ app.route("/api/v1", reviewRoutes);
 app.route("/api/v1", favoriteRoutes);
 app.route("/api/v1", notificationRoutes);
 app.route("/api/v1", homepageRoutes);
-app.route("/api/v1/backstage", backstageAccountRoutes);
+app.route("/api/v1/backstage", backstageAccountRoutes); // /login publik, /me* dengan backstageAuth
+
+// Backstage EO & admin: semua data di-scope per EO di service (PLAN-v3 §3.2)
+const backstage = new Hono<AppEnv>();
+backstage.use("*", backstageAuth);
+backstage.route("/", backofficeRoutes);
+app.route("/api/v1/backstage", backstage);
 app.route("/api/v1/admin", adminRoutes);
 app.route("/api/v1", paymentRoutes);
 

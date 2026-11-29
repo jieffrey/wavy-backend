@@ -1,8 +1,15 @@
 import { sql } from "../../db/client";
 import { ok, fail, type Result } from "../../types/result";
-import { remainingQuotaSql } from "../../utils/quota";
+import { categoryStatesSql, remainingQuotaSql } from "../../utils/quota";
 import { parseTerms, termsToHtml, type TermsGroup } from "../../utils/terms";
-import { categorySalesStatus, salesStatus, type SalesStatus } from "../../utils/sales-status";
+import {
+  categoryStatus,
+  eventStatusFromCategories,
+  eventStatusOf,
+  type CategorySalesStatus,
+  type CategoryState,
+  type SalesStatus,
+} from "../../utils/sales-status";
 
 type ConcertRow = {
   id: number;
@@ -14,6 +21,8 @@ type ConcertRow = {
   banner_url: string;
   status: string;
   artist_name: string;
+  organizer_id: number;
+  organizer_name: string;
   min_price: string | null;
   remaining: number;
   sales_start_at: Date | null;
@@ -21,6 +30,8 @@ type ConcertRow = {
 };
 type ConcertDetailRow = {
   id: number;
+  organizer_id: number;
+  organizer_name: string;
   artist_id: number;
   title: string;
   category: string;
@@ -50,6 +61,9 @@ type CategoryRow = {
   sold: number;
   remaining: number;
   benefits: string;
+  is_active: boolean;
+  sales_start_at: Date | null;
+  sales_end_at: Date | null;
 };
 
 type ReviewRow = {
@@ -62,20 +76,27 @@ type ReviewRow = {
 
 export const concertService = {
   async list(category?: string, q?: string): Promise<Result<(ConcertRow & { sales_status: SalesStatus })[]>> {
-    const rows = await sql<(ConcertRow & { now: Date })[]>`
+    // kategori nonaktif tidak dihitung (harga & sisa); event EO yang tidak aktif (suspend) disembunyikan (keputusan §11 D)
+    const rows = await sql<(Omit<ConcertRow, "remaining"> & { now: Date; cats: CategoryState[] })[]>`
         SELECT e.id, e.title, e.category, e.venue, e.date, e.poster_url, e.banner_url, e.status,
                e.sales_start_at, e.sales_end_at, now() AS now,
-               a.name AS artist_name,
-               (SELECT MIN(tc.price) FROM ticket_categories tc WHERE tc.event_id = e.id) AS min_price,
-               (SELECT COALESCE(SUM(${remainingQuotaSql(sql)}), 0)::int FROM ticket_categories tc WHERE tc.event_id = e.id) AS remaining
+               a.name AS artist_name, o.id AS organizer_id, o.name AS organizer_name,
+               (SELECT MIN(tc.price) FROM ticket_categories tc WHERE tc.event_id = e.id AND tc.is_active) AS min_price,
+               ${categoryStatesSql(sql)} AS cats
         FROM events e
         JOIN artists a ON a.id = e.artist_id
+        JOIN organizers o ON o.id = e.organizer_id AND o.status = 'active'
         WHERE e.status IN ('published', 'closed') -- draft tersembunyi; closed tampil dengan sales_status
           ${category ? sql`AND e.category = ${category}` : sql``}
           ${q ? sql`AND (e.title ILIKE ${`%${q}%`} OR a.name ILIKE ${`%${q}%`})` : sql``}
         ORDER BY e.date ASC
       `;
-    return ok(rows.map(({ now, ...row }) => ({ ...row, sales_status: salesStatus(row, row.remaining, now) })));
+    return ok(
+      rows.map(({ now, cats, ...row }) => {
+        const { sales_status, remaining } = eventStatusOf(row, cats, now);
+        return { ...row, remaining, sales_status };
+      })
+    );
   },
 
   async detail(
@@ -88,7 +109,9 @@ export const concertService = {
         terms_conditions: string;
         seatmap: { name: string; images: string[] } | null;
         sales_status: SalesStatus;
-        ticket_categories: (CategoryRow & { sales_status: SalesStatus })[];
+        organizer: { id: number; name: string };
+        lineup: { id: number; name: string; genre: string; photo_url: string }[];
+        ticket_categories: (CategoryRow & { sales_status: CategorySalesStatus })[];
         reviews: ReviewRow[];
         avg_rating: number;
         review_count: number;
@@ -96,10 +119,11 @@ export const concertService = {
     >
   > {
     const [event] = await sql<ConcertDetailRow[]>`
-      SELECT e.*, a.name AS artist_name, a.genre, a.photo_url, a.bio,
+      SELECT e.*, a.name AS artist_name, a.genre, a.photo_url, a.bio, o.name AS organizer_name,
         GREATEST(EXTRACT(EPOCH FROM (e.date - now()))::int, 0) AS countdown_seconds, now() AS now
       FROM events e
       JOIN artists a ON a.id = e.artist_id
+      JOIN organizers o ON o.id = e.organizer_id AND o.status = 'active'
       WHERE e.id = ${id} AND e.status IN ('published', 'closed')
     `;
     // closed tetap tampil (sales_status = closed) supaya link lama tidak 404; draft tetap tersembunyi
@@ -119,18 +143,27 @@ export const concertService = {
     } catch {
       seatmap = null;
     }
+    // kategori nonaktif disembunyikan dari pelanggan
     const categories = await sql<CategoryRow[]>`
       SELECT tc.*, ${remainingQuotaSql(sql)} AS remaining
       FROM ticket_categories tc
-      WHERE tc.event_id = ${id}
+      WHERE tc.event_id = ${id} AND tc.is_active
+      ORDER BY tc.id
     `;
     const { now, terms: _rawTerms, ...eventFields } = event;
-    const totalRemaining = categories.reduce((sum, c) => sum + c.remaining, 0);
-    const sales_status = salesStatus(event, totalRemaining, now);
     const ticket_categories = categories.map((c) => ({
       ...c,
-      sales_status: categorySalesStatus(sales_status, c.remaining),
+      sales_status: categoryStatus(event, c, c.remaining, now),
     }));
+    const sales_status = eventStatusFromCategories(
+      event,
+      ticket_categories.map((c) => c.sales_status),
+      now
+    );
+    const lineup = await sql<{ id: number; name: string; genre: string; photo_url: string }[]>`
+      SELECT a.id, a.name, a.genre, a.photo_url FROM event_lineup l JOIN artists a ON a.id = l.artist_id
+      WHERE l.event_id = ${id} ORDER BY l.sort_order, l.id
+    `;
     const [rating] = await sql<{ avg_rating: number; review_count: number }[]>`
       SELECT COALESCE(AVG(rating), 0)::float8 AS avg_rating, COUNT(*)::int AS review_count
       FROM reviews
@@ -150,6 +183,8 @@ export const concertService = {
       terms_conditions: termsToHtml(terms),
       seatmap,
       sales_status,
+      organizer: { id: event.organizer_id, name: event.organizer_name },
+      lineup,
       ticket_categories,
       reviews,
       avg_rating: rating.avg_rating,

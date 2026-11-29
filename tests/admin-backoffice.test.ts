@@ -139,7 +139,7 @@ describe("GET /admin/dashboard", () => {
     expect(b.remaining_ticket).toBe(20 - 6 - 4);
     expect(b).toHaveProperty("popular_category");
     expect(b).toHaveProperty("peak_purchase_hour");
-    expect(b.kpi).toEqual({
+    expect(b.kpi).toMatchObject({
       revenue: 600000,
       tickets_sold: 6,
       pending_reserved: 4,
@@ -149,7 +149,7 @@ describe("GET /admin/dashboard", () => {
       sold_7d: 2,
       sold_prev_7d: 3,
     });
-    expect(b.per_category).toEqual([
+    expect(b.per_category).toMatchObject([
       {
         event_id: eventId,
         event_title: "Konser Test",

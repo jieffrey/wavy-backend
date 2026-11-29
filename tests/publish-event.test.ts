@@ -14,6 +14,19 @@ describe("POST /admin/events/:id/publish", () => {
     expect(status).toBe("draft");
   });
 
+  test("v3: deskripsi kosong -> 400 DESCRIPTION_REQUIRED; hanya kategori nonaktif -> 400 NO_TICKET_CATEGORY", async () => {
+    const { admin, eventId, categoryId } = await createEventWithCategory({ status: "draft" });
+    await sql`UPDATE events SET description = '<p> </p>' WHERE id = ${eventId}`;
+    const noDesc = await call("POST", `/admin/events/${eventId}/publish`, admin.token);
+    expect(noDesc.body.error.code).toBe("DESCRIPTION_REQUIRED");
+    await sql`UPDATE events SET description = 'Ada isi' WHERE id = ${eventId}`;
+    await sql`UPDATE ticket_categories SET is_active = false WHERE id = ${categoryId}`;
+    const inactive = await call("POST", `/admin/events/${eventId}/publish`, admin.token);
+    expect(inactive.body.error.code).toBe("NO_TICKET_CATEGORY");
+    const [{ status }] = await sql<{ status: string }[]>`SELECT status FROM events WHERE id = ${eventId}`;
+    expect(status).toBe("draft");
+  });
+
   test("event dengan kategori tiket -> 200 published", async () => {
     const { admin, eventId } = await createEventWithCategory({ status: "draft" });
     const res = await call("POST", `/admin/events/${eventId}/publish`, admin.token);

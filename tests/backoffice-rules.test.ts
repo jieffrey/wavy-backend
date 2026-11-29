@@ -9,7 +9,8 @@ import {
   sql,
 } from "./helpers";
 
-const errorOf = (code: string) => ({ error: { code, message: expect.any(String) } });
+// v3: error boleh membawa detail tambahan (field, scanned_at, ...)
+const errorOf = (code: string) => ({ error: expect.objectContaining({ code, message: expect.any(String) }) });
 
 const categoryBody = (quota: number, extra: Record<string, unknown> = {}) => ({
   name: "Reguler",
@@ -208,7 +209,8 @@ describe("POST /admin/scan/validate", () => {
   test("event sudah lewat -> 400 EVENT_ENDED", async () => {
     const { admin, eventId, categoryId } = await createEventWithCategory();
     const { qr } = await insertTicket(eventId, categoryId);
-    await sql`UPDATE events SET date = now() - interval '1 hour' WHERE id = ${eventId}`;
+    // v3: event dianggap selesai 24 jam setelah `date` (PLAN-v3 §7.3); scan 1 jam setelah mulai masih boleh
+    await sql`UPDATE events SET date = now() - interval '25 hours' WHERE id = ${eventId}`;
     const res = await call("POST", "/admin/scan/validate", admin.token, { qr_code: qr });
     expect(res.status).toBe(400);
     expect(res.body).toEqual(errorOf("EVENT_ENDED"));

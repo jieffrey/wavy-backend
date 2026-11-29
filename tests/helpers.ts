@@ -58,7 +58,7 @@ export async function createEventWithCategory(opts: EventOpts = {}) {
   `;
   const [event] = await sql<{ id: number }[]>`
     INSERT INTO events (organizer_id, artist_id, title, category, venue, date, poster_url, description, status, sales_start_at, sales_end_at)
-    VALUES (${organizerId}, ${artist.id}, 'Konser Test', 'pop', 'Venue', now() + interval '30 days', '', '',
+    VALUES (${organizerId}, ${artist.id}, 'Konser Test', 'pop', 'Venue', now() + interval '30 days', '', '<p>Deskripsi uji</p>',
             ${opts.status ?? "published"}, ${opts.salesStartAt ?? null}, ${opts.salesEndAt ?? null})
     RETURNING id
   `;
