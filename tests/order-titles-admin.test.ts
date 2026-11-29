@@ -69,11 +69,11 @@ describe("GET /admin/me", () => {
   });
 });
 
-describe("endpoint organizer admin sudah dihapus", () => {
-  test("GET/PATCH /admin/organizers* -> 404", async () => {
+// v3: verifikasi EO kembali lewat POST /admin/organizers/:id/approve|reject|suspend|unsuspend
+// (tests/admin-organizers.test.ts). Bentuk lama PATCH status bebas tetap tidak ada.
+describe("endpoint organizer admin bentuk lama", () => {
+  test("PATCH /admin/organizers/:id -> 404", async () => {
     const admin = await createAdmin();
-    expect((await call("GET", "/admin/organizers", admin.token)).status).toBe(404);
-    expect((await call("GET", "/admin/organizers/1", admin.token)).status).toBe(404);
     expect((await call("PATCH", "/admin/organizers/1", admin.token, { status: "active" })).status).toBe(404);
   });
 });
