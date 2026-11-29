@@ -145,3 +145,39 @@ export const adminAuth = createMiddleware<AppEnv>(async (c, next) => {
   setActor(c, actor);
   await next();
 });
+
+// ---------------------------------------------------------------------------
+// Staff (mobile). Token full = 12 jam; staff nonaktif hanya mendapat token sync (1 jam) supaya scan
+// yang dibuat sebelum dinonaktifkan tetap bisa dikirim (PLAN-v3 §7.3).
+// ---------------------------------------------------------------------------
+export const signStaff = (id: number, scope: "full" | "sync") =>
+  jwt.sign({ typ: "staff", sub: String(id), scope }, process.env.JWT_SECRET!, { expiresIn: scope === "full" ? "12h" : "1h" });
+
+const staffMiddleware = (allowSyncScope: boolean) =>
+  createMiddleware<AppEnv>(async (c, next) => {
+    const p = claims(c);
+    const id = Number(p?.sub);
+    if (!p || p.typ !== "staff" || !Number.isInteger(id)) return deny(c, 401, "unauthorized");
+    const scope = p.scope === "sync" ? "sync" : "full";
+    const [s] = await sql<{ id: number; organizer_id: number; name: string; email: string; is_active: boolean; deactivated_at: Date | null }[]>`
+      SELECT id, organizer_id, name, email, is_active, deactivated_at FROM staff WHERE id = ${id}
+    `;
+    if (!s) return deny(c, 401, "unauthorized");
+    // status dibaca dari DB tiap request: penonaktifan langsung berlaku untuk semua endpoint selain sinkron
+    if ((!s.is_active || scope === "sync") && !allowSyncScope)
+      return deny(c, 403, "akun petugas dinonaktifkan", "STAFF_INACTIVE", { deactivated_at: s.deactivated_at });
+    c.set("staff", {
+      id: s.id,
+      organizerId: s.organizer_id,
+      name: s.name,
+      email: s.email,
+      isActive: s.is_active,
+      deactivatedAt: s.deactivated_at,
+      scope,
+    });
+    await next();
+  });
+
+export const staffAuth = staffMiddleware(false);
+// hanya POST /staff/sync: menerima staff nonaktif / token sync; tiap scan dinilai per waktu scan
+export const staffSyncAuth = staffMiddleware(true);

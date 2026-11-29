@@ -13,6 +13,7 @@ import paymentRoutes from "./modules/payment/payment.routes";
 import { backstageAccountRoutes, organizerAuthRoutes } from "./modules/backstage/account.routes";
 import backofficeRoutes from "./modules/backoffice/backoffice.routes";
 import uploadRoutes from "./modules/upload/upload.routes";
+import { backstageStaffRoutes, staffRoutes } from "./modules/staff/staff.routes";
 import { backstageAuth, type AppEnv } from "./middleware/auth.middleware";
 
 if (!process.env.TICKET_SIGNING_KEY)
@@ -48,7 +49,9 @@ const backstage = new Hono<AppEnv>();
 backstage.use("*", backstageAuth);
 backstage.route("/", backofficeRoutes);
 backstage.route("/", uploadRoutes);
+backstage.route("/", backstageStaffRoutes);
 app.route("/api/v1/backstage", backstage);
+app.route("/api/v1/staff", staffRoutes); // app mobile petugas gate
 app.route("/api/v1/admin", adminRoutes);
 app.route("/api/v1", paymentRoutes);
 
