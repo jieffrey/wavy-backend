@@ -15,6 +15,9 @@ import backofficeRoutes from "./modules/backoffice/backoffice.routes";
 import uploadRoutes from "./modules/upload/upload.routes";
 import { backstageAuth, type AppEnv } from "./middleware/auth.middleware";
 
+if (!process.env.TICKET_SIGNING_KEY)
+  console.warn("[wavy] TICKET_SIGNING_KEY belum di-set: tiket tidak bisa diterbitkan. Jalankan bun scripts/gen-ticket-key.ts");
+
 const app = new Hono();
 
 app.use(

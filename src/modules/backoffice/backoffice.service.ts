@@ -1,11 +1,10 @@
-import jwt from "jsonwebtoken";
 import type { z } from "zod";
 import type { Sql, TransactionSql } from "postgres";
 import { sql } from "../../db/client";
 import { ok, fail, type Result } from "../../types/result";
 import type { BackstageActor } from "../../middleware/auth.middleware";
 import type { eventSchema, ticketCategorySchema, artistSchema, termsSchema } from "./backoffice.schema";
-import { verifyTicket } from "../ticket/ticket.service";
+import { verifyQr } from "../../utils/ticket-signing";
 import { notificationService } from "../notification/notification.service";
 import { expireAll, expireByCategory, expireByEvent, expireOrder } from "../../utils/order-expiry";
 import { markOrderPaid } from "../../utils/order-payment";
@@ -902,14 +901,10 @@ export const backofficeService = {
 
   // Scan web (ruang kerja Validasi: Kamera / Input kode). eventId = event yang sedang divalidasi.
   async scanValidate(actor: Actor, input: { qr_code?: string; code?: string; event_id?: number }) {
+    // QR: tanda tangan Ed25519 dicek dulu; kode manual langsung dicari di DB
     if (input.qr_code) {
-      try {
-        verifyTicket(input.qr_code);
-      } catch (err) {
-        return err instanceof jwt.TokenExpiredError
-          ? fail(400, "QR code expired", "QR_EXPIRED")
-          : fail(400, "invalid QR code", "INVALID_QR");
-      }
+      const check = verifyQr(input.qr_code);
+      if (!check.ok) return fail(400, "invalid QR code", "INVALID_QR", { reason: check.reason });
     }
     if (input.event_id !== undefined) {
       const access = await eventFor(actor, input.event_id);

@@ -8,7 +8,7 @@
 // Syarat: skema v2 sudah ada (scripts/migrate.ts atau db-reset.ts) dan belum ada data demo sebelumnya.
 // Semua ditulis dalam satu transaksi.
 import { sql } from "../src/db/client";
-import { signTicket } from "../src/modules/ticket/ticket.service";
+import { newTicketCode, signQr } from "../src/utils/ticket-signing";
 
 const DAY = 86_400_000;
 const at = (days: number, hour = 19) => {
@@ -203,11 +203,11 @@ async function main() {
           RETURNING id
         `;
         await tx`UPDATE ticket_categories SET sold = sold + ${o.quantity} WHERE id = ${categoryId}`;
-        const exp = Math.floor(e.date.getTime() / 1000);
         for (let t = 0; t < o.quantity; t++) {
+          const code = newTicketCode();
           await tx`
-            INSERT INTO tickets (order_id, owner_id, qr_code)
-            VALUES (${order.id}, ${customerId}, ${signTicket({ uid: crypto.randomUUID(), event_id: ev.id, exp })})
+            INSERT INTO tickets (order_id, owner_id, code, qr_code)
+            VALUES (${order.id}, ${customerId}, ${code}, ${signQr(code, ev.id)})
           `;
         }
       }

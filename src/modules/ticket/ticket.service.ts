@@ -1,19 +1,14 @@
-import jwt from "jsonwebtoken";
 import { sql } from "../../db/client";
 import { ok, fail, type Result } from "../../types/result";
 
-export type TicketPayload = { uid: string; event_id: number; exp: number };
-
-// QR token = JWT berisi uid acak + event_id + exp (tanggal konser).
-// Bisa diverifikasi offline (signature + expiry) tanpa DB.
-export const signTicket = (payload: TicketPayload) => jwt.sign(payload, process.env.JWT_SECRET!);
-
-export const verifyTicket = (token: string) => jwt.verify(token, process.env.JWT_SECRET!) as TicketPayload;
+// QR tiket = token Ed25519 (utils/ticket-signing.ts); app staff memverifikasinya offline
+// dengan public key dari GET /tickets/public-key.
 
 type TicketRow = {
   id: number;
   order_id: number;
   owner_id: number;
+  code: string;
   qr_code: string;
   is_scanned: boolean;
   event_id: number;
@@ -25,7 +20,7 @@ type TicketRow = {
 };
 
 const walletSelect = sql`
-  SELECT t.id, t.order_id, t.owner_id, t.qr_code, t.is_scanned,
+  SELECT t.id, t.order_id, t.owner_id, t.code, t.qr_code, t.is_scanned,
          e.id AS event_id, e.title, e.date, e.venue, e.category, e.poster_url
   FROM tickets t
   JOIN orders o ON o.id = t.order_id
