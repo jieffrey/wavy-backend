@@ -9,12 +9,14 @@ import { expireAll, expireByCategory, expireByEvent, expireOrder } from "../../u
 import { markOrderPaid } from "../../utils/order-payment";
 import { activePendingSql, remainingQuotaSql } from "../../utils/quota";
 import { salesStatus, categorySalesStatus, type SalesStatus } from "../../utils/sales-status";
+import { officialOrganizerId } from "../../utils/official";
 
 // Fitur Creator Studio lama, kini milik admin (mount di /api/v1/admin, lewat adminAuth).
 // Event, artis, dan order milik platform; tidak ada lagi filter per organizer.
 
 type EventRow = {
   id: number;
+  organizer_id: number;
   artist_id: number;
   title: string;
   category: string;
@@ -167,10 +169,11 @@ export const backofficeService = {
   async createEvent(adminId: number, input: EventInput): Promise<Result<EventRow>> {
     const windowError = salesWindowError(new Date(input.date), toDate(input.sales_start_at), toDate(input.sales_end_at));
     if (windowError) return fail(400, windowError, "VALIDATION_ERROR");
-    if (!(await this.artistExists(input.artist_id))) return fail(400, "artist_id: artist not found", "VALIDATION_ERROR");
+    const organizerId = await officialOrganizerId(sql);
+    if (!(await this.artistExists(input.artist_id, organizerId))) return fail(400, "artist_id: artist not found", "VALIDATION_ERROR");
     const [event] = await sql<EventRow[]>`
-      INSERT INTO events (created_by, artist_id, title, category, venue, date, poster_url, banner_url, description, sales_start_at, sales_end_at)
-      VALUES (${adminId}, ${input.artist_id}, ${input.title}, ${input.category}, ${input.venue}, ${new Date(input.date)}, ${input.poster_url}, ${input.banner_url ?? ""}, ${input.description},
+      INSERT INTO events (organizer_id, created_by, artist_id, title, category, venue, date, poster_url, banner_url, description, sales_start_at, sales_end_at)
+      VALUES (${organizerId}, ${adminId}, ${input.artist_id}, ${input.title}, ${input.category}, ${input.venue}, ${new Date(input.date)}, ${input.poster_url}, ${input.banner_url ?? ""}, ${input.description},
               ${toDate(input.sales_start_at)}, ${toDate(input.sales_end_at)})
       RETURNING *
     `;
@@ -186,7 +189,8 @@ export const backofficeService = {
     const salesEnd = input.sales_end_at === undefined ? current.sales_end_at : toDate(input.sales_end_at);
     const windowError = salesWindowError(new Date(input.date), salesStart, salesEnd);
     if (windowError) return fail(400, windowError, "VALIDATION_ERROR");
-    if (!(await this.artistExists(input.artist_id))) return fail(400, "artist_id: artist not found", "VALIDATION_ERROR");
+    if (!(await this.artistExists(input.artist_id, current.organizer_id)))
+      return fail(400, "artist_id: artist not found", "VALIDATION_ERROR");
 
     const [event] = await sql<EventRow[]>`
       UPDATE events SET artist_id = ${input.artist_id}, title = ${input.title}, category = ${input.category},
@@ -268,8 +272,9 @@ export const backofficeService = {
     return !!event;
   },
 
-  async artistExists(id: number) {
-    const [artist] = await sql<{ id: number }[]>`SELECT id FROM artists WHERE id = ${id}`;
+  // headliner wajib artis milik EO yang sama dengan event (FK komposit events_artist_organizer_fkey)
+  async artistExists(id: number, organizerId: number) {
+    const [artist] = await sql<{ id: number }[]>`SELECT id FROM artists WHERE id = ${id} AND organizer_id = ${organizerId}`;
     return !!artist;
   },
 
@@ -332,8 +337,8 @@ export const backofficeService = {
 
   async createArtist(input: ArtistInput) {
     const [artist] = await sql<ArtistRow[]>`
-      INSERT INTO artists (name, genre, photo_url, bio)
-      VALUES (${input.name}, ${input.genre}, ${input.photo_url}, ${input.bio})
+      INSERT INTO artists (organizer_id, name, genre, photo_url, bio)
+      VALUES (${await officialOrganizerId(sql)}, ${input.name}, ${input.genre}, ${input.photo_url}, ${input.bio})
       RETURNING id, name, genre, photo_url, bio
     `;
     return ok(artist);
@@ -541,7 +546,7 @@ export const backofficeService = {
 
     // atomik: dua scan bersamaan hanya satu yang lolos (yang lain dapat 0 baris)
     const [scanned] = await sql<{ id: number }[]>`
-      UPDATE tickets SET is_scanned = true, scanned_at = now(), scanned_by = ${adminId}
+      UPDATE tickets SET is_scanned = true, scanned_at = now(), scanned_by_admin = ${adminId}, scanned_device = 'web'
       WHERE id = ${ticket.id} AND is_scanned = false RETURNING id
     `;
     if (!scanned) return fail(409, "ticket already scanned", "ALREADY_SCANNED");

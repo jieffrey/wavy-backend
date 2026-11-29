@@ -1,6 +1,7 @@
 import { sql } from "../../db/client";
 import { ok, fail, type Result } from "../../types/result";
 import { remainingQuotaSql } from "../../utils/quota";
+import { parseTerms, termsToHtml, type TermsGroup } from "../../utils/terms";
 import { categorySalesStatus, salesStatus, type SalesStatus } from "../../utils/sales-status";
 
 type ConcertRow = {
@@ -28,8 +29,7 @@ type ConcertDetailRow = {
   poster_url: string;
   banner_url: string;
   description: string;
-  gallery: string;
-  terms_conditions: string;
+  terms: unknown;
   seatmap: string;
   status: string;
   artist_name: string;
@@ -82,8 +82,10 @@ export const concertService = {
     id: number,
   ): Promise<
     Result<
-      Omit<ConcertDetailRow, "gallery" | "seatmap" | "now"> & {
+      Omit<ConcertDetailRow, "terms" | "seatmap" | "now"> & {
         gallery: string[];
+        terms: TermsGroup[];
+        terms_conditions: string;
         seatmap: { name: string; images: string[] } | null;
         sales_status: SalesStatus;
         ticket_categories: (CategoryRow & { sales_status: SalesStatus })[];
@@ -102,12 +104,10 @@ export const concertService = {
     `;
     // closed tetap tampil (sales_status = closed) supaya link lama tidak 404; draft tetap tersembunyi
     if (!event) return fail(404, "concert not found");
-    let gallery: string[] = [];
-    try {
-      gallery = JSON.parse(event.gallery || "[]");
-    } catch {
-      gallery = [];
-    }
+    const gallery = (
+      await sql<{ url: string }[]>`SELECT url FROM event_images WHERE event_id = ${id} ORDER BY sort_order, id`
+    ).map((g) => g.url);
+    const terms = parseTerms(event.terms);
     let seatmap: { name: string; images: string[] } | null = null;
     try {
       const parsed = JSON.parse(event.seatmap || "null") as
@@ -124,7 +124,7 @@ export const concertService = {
       FROM ticket_categories tc
       WHERE tc.event_id = ${id}
     `;
-    const { now, ...eventFields } = event;
+    const { now, terms: _rawTerms, ...eventFields } = event;
     const totalRemaining = categories.reduce((sum, c) => sum + c.remaining, 0);
     const sales_status = salesStatus(event, totalRemaining, now);
     const ticket_categories = categories.map((c) => ({
@@ -146,6 +146,8 @@ export const concertService = {
     return ok({
       ...eventFields,
       gallery,
+      terms,
+      terms_conditions: termsToHtml(terms),
       seatmap,
       sales_status,
       ticket_categories,

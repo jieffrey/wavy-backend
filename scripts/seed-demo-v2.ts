@@ -151,10 +151,11 @@ async function main() {
 
   await sql.begin(async (tx) => {
     const [admin] = await tx<{ id: number }[]>`SELECT id FROM admins ORDER BY id LIMIT 1`;
+    const [official] = await tx<{ id: number }[]>`SELECT id FROM organizers WHERE is_official`;
     const artistId = new Map<ArtistKey, number>();
     for (const a of ARTISTS) {
       const [row] = await tx<{ id: number }[]>`
-        INSERT INTO artists (name, genre, photo_url, bio) VALUES (${a.name}, ${a.genre}, '', ${a.bio}) RETURNING id
+        INSERT INTO artists (organizer_id, name, genre, photo_url, bio) VALUES (${official.id}, ${a.name}, ${a.genre}, '', ${a.bio}) RETURNING id
       `;
       artistId.set(a.key, row.id);
     }
@@ -170,11 +171,11 @@ async function main() {
 
     for (const e of EVENTS) {
       const [ev] = await tx<{ id: number }[]>`
-        INSERT INTO events (artist_id, created_by, title, category, venue, date, description, terms_conditions,
+        INSERT INTO events (organizer_id, artist_id, created_by, title, category, venue, date, description, terms,
                             status, sales_start_at, sales_end_at)
-        VALUES (${artistId.get(e.artist)!}, ${admin?.id ?? null}, ${e.title}, ${e.category}, ${e.venue}, ${e.date},
+        VALUES (${official.id}, ${artistId.get(e.artist)!}, ${admin?.id ?? null}, ${e.title}, ${e.category}, ${e.venue}, ${e.date},
                 ${`Konser rekaan untuk demo Wavy: ${e.note}.`},
-                ${"Tiket tidak dapat dikembalikan kecuali acara dibatalkan.\nSatu QR berlaku untuk satu orang."},
+                ${tx.json([{ title: "", items: ["Tiket tidak dapat dikembalikan kecuali acara dibatalkan.", "Satu QR berlaku untuk satu orang."] }])},
                 ${e.status}, ${e.salesStart}, ${e.salesEnd})
         RETURNING id
       `;

@@ -1,6 +1,7 @@
 import jwt from "jsonwebtoken";
 import { sql } from "../src/db/client";
 import server from "../src/index";
+import { officialOrganizerId } from "../src/utils/official";
 
 const uniq = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -44,18 +45,20 @@ type EventOpts = {
   status?: string;
   salesStartAt?: Date | null;
   salesEndAt?: Date | null;
+  organizerId?: number; // default Wavy Official
 };
 
 // admin + artist + event + satu kategori tiket
 export async function createEventWithCategory(opts: EventOpts = {}) {
   const admin = await createAdmin();
+  const organizerId = opts.organizerId ?? (await officialOrganizerId(sql));
   const [artist] = await sql<{ id: number }[]>`
-    INSERT INTO artists (name, genre, photo_url, bio)
-    VALUES ('Artist', 'pop', '', '') RETURNING id
+    INSERT INTO artists (organizer_id, name, genre, photo_url, bio)
+    VALUES (${organizerId}, 'Artist', 'pop', '', '') RETURNING id
   `;
   const [event] = await sql<{ id: number }[]>`
-    INSERT INTO events (artist_id, title, category, venue, date, poster_url, description, status, sales_start_at, sales_end_at)
-    VALUES (${artist.id}, 'Konser Test', 'pop', 'Venue', now() + interval '30 days', '', '',
+    INSERT INTO events (organizer_id, artist_id, title, category, venue, date, poster_url, description, status, sales_start_at, sales_end_at)
+    VALUES (${organizerId}, ${artist.id}, 'Konser Test', 'pop', 'Venue', now() + interval '30 days', '', '',
             ${opts.status ?? "published"}, ${opts.salesStartAt ?? null}, ${opts.salesEndAt ?? null})
     RETURNING id
   `;
@@ -64,7 +67,7 @@ export async function createEventWithCategory(opts: EventOpts = {}) {
     VALUES (${event.id}, 'Reguler', 100000, ${opts.quota ?? 10}, ${opts.sold ?? 0})
     RETURNING id
   `;
-  return { admin, artistId: artist.id, eventId: event.id, categoryId: category.id };
+  return { admin, organizerId, artistId: artist.id, eventId: event.id, categoryId: category.id };
 }
 
 // order pending yang dibuat langsung di DB; expiresInMinutes negatif = sudah lewat
