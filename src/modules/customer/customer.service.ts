@@ -8,6 +8,7 @@ import { applyMidtransStatus, isSettled } from "../payment/payment.service";
 import { remainingQuotaSql } from "../../utils/quota";
 import { categoryStatus, salesError, salesStatus, type CategoryWindow, type SalesWindow } from "../../utils/sales-status";
 import { maskNik, PRIVACY_VERSION, TERMS_VERSION, withMaskedNik } from "../../utils/buyer-data";
+import { queueOrderWhatsApp, whatsappService } from "../notification/whatsapp.service";
 
 type CategoryRow = CategoryWindow & { id: number; event_id: number; name: string; price: string; quota: number; sold: number };
 type OrderRow = {
@@ -71,6 +72,13 @@ export const customerService = {
   // Baris kategori di-lock (FOR UPDATE) sehingga order bersamaan untuk kategori yang
   // sama antre; order berikutnya baru menghitung kuota setelah order sebelumnya commit.
   async createOrder(customerId: number, input: OrderInput): Promise<Result<OrderRow>> {
+    const result = await this.reserveOrder(customerId, input);
+    // WA instruksi bayar + batas waktu (bila customer memilih Ya); tidak menunda respons & tidak bisa menggagalkan order
+    if (result.ok) queueOrderWhatsApp(result.data.id, "order_created");
+    return result;
+  },
+
+  async reserveOrder(customerId: number, input: OrderInput): Promise<Result<OrderRow>> {
     return sql.begin(async (tx): Promise<Result<OrderRow>> => {
       const [event] = await tx<EventSalesRow[]>`
         SELECT e.status, e.sales_start_at, e.sales_end_at, now() AS now, o.status AS organizer_status,
@@ -198,7 +206,11 @@ export const customerService = {
     const holders = await sql<HolderRow[]>`
       SELECT position, full_name, id_number FROM order_holders WHERE order_id = ${id} ORDER BY position
     `;
-    return ok({ ...withMaskedNik(order), holders: holders.map((h) => ({ ...h, id_number: maskNik(h.id_number) })) });
+    return ok({
+      ...withMaskedNik(order),
+      holders: holders.map((h) => ({ ...h, id_number: maskNik(h.id_number) })),
+      whatsapp_last: await whatsappService.lastForOrder(id),
+    });
   },
 
   async history(customerId: number) {
