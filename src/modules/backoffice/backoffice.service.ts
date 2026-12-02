@@ -872,7 +872,7 @@ export const backofficeService = {
       if (order.status === "expired") return fail(409, "order has expired", "ORDER_EXPIRED");
       if (order.status !== "pending_payment") return fail(400, "order is not pending payment");
 
-      if (approve) await markOrderPaid(tx, order);
+      if (approve) await markOrderPaid(tx, order, { method: "manual" });
       else await tx`UPDATE orders SET status = 'rejected' WHERE id = ${id}`;
       if (actor.role === "admin") await tx`UPDATE orders SET verified_by = ${actor.id}, verified_by_organizer = NULL WHERE id = ${id}`;
       else await tx`UPDATE orders SET verified_by = NULL, verified_by_organizer = ${actor.id} WHERE id = ${id}`;
