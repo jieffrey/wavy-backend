@@ -390,11 +390,12 @@ async function main() {
         const created = new Date(Date.now() - 2 * DAY);
         const [order] = await tx<{ id: number }[]>`
           INSERT INTO orders (customer_id, event_id, ticket_category_id, quantity, total_price, status, expires_at, created_at,
-                              paid_at, verified_by, verified_by_organizer, full_name, email, wa_consent)
+                              paid_at, payment_method, verified_by, verified_by_organizer, full_name, email, wa_consent)
           VALUES (${customerIds[o.buyer]}, ${ev.id}, ${categoryId}, ${o.quantity}, ${category.price * o.quantity}, ${o.status},
                   ${o.status === "pending_payment" ? new Date(Date.now() + 10 * 60_000) : new Date(created.getTime() + 15 * 60_000)},
                   ${o.status === "pending_payment" ? new Date() : created},
                   ${o.status === "paid" ? created : null},
+                  ${o.status === "paid" ? "manual" : null},
                   ${o.status === "paid" && e.org === "official" ? admin.id : null},
                   ${o.status === "paid" && e.org !== "official" ? orgId[e.org] : null},
                   ${buyer.name}, ${buyer.email}, 'Tidak')

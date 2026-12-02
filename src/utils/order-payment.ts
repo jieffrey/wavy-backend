@@ -9,25 +9,44 @@ type PayableOrder = {
   quantity: number;
 };
 
-// Satu-satunya jalur order pending_payment -> paid (PRD §4): dipakai approve manual (admin/EO)
-// dan pelunasan Midtrans. Pemanggil WAJIB sudah mengunci baris order (FOR UPDATE)
-// di transaksi `tx` dan memastikan status masih pending_payment.
+export type PaymentMethod = "midtrans" | "manual" | "simulation";
+export type PaymentInfo = {
+  method: PaymentMethod;
+  ref?: string | null; // order_id Midtrans percobaan yang lunas
+  type?: string | null; // payment_type Midtrans / metode yang dipilih di halaman simulasi
+};
+
+// Satu-satunya jalur order pending_payment -> paid (PRD §4): dipakai webhook & cek status Midtrans,
+// verifikasi manual EO/admin, dan endpoint simulasi. Pemanggil mengunci baris order (FOR UPDATE)
+// di transaksi `tx` dan sudah menjalankan lazy expiry.
+// Idempoten: hanya order yang masih pending_payment yang diproses; selain itu tidak ada yang
+// diubah dan hasilnya false (notifikasi Midtrans ganda, approve setelah lunas, bayar dua kali).
 // Tiap tiket mendapat kode 12 karakter (Input kode) dan QR bertanda tangan Ed25519 (utils/ticket-signing.ts).
-export async function markOrderPaid(
-  tx: TransactionSql<any>,
-  order: PayableOrder,
-  payment?: { ref: string; type: string | null }
-) {
-  if (payment) {
-    await tx`UPDATE orders SET status = 'paid', paid_at = now(), payment_ref = ${payment.ref}, payment_type = ${payment.type}
-             WHERE id = ${order.id}`;
-  } else {
-    await tx`UPDATE orders SET status = 'paid', paid_at = now() WHERE id = ${order.id}`;
-  }
+export async function markOrderPaid(tx: TransactionSql<any>, order: PayableOrder, payment: PaymentInfo): Promise<boolean> {
+  const [updated] = await tx<{ id: number }[]>`
+    UPDATE orders
+    SET status = 'paid', paid_at = now(), payment_method = ${payment.method},
+        payment_ref = COALESCE(${payment.ref ?? null}, payment_ref),
+        payment_type = COALESCE(${payment.type ?? null}, payment_type)
+    WHERE id = ${order.id} AND status = 'pending_payment'
+    RETURNING id
+  `;
+  if (!updated) return false;
+
   await tx`UPDATE ticket_categories SET sold = sold + ${order.quantity} WHERE id = ${order.ticket_category_id}`;
   for (let i = 0; i < order.quantity; i++) {
     const code = newTicketCode();
     await tx`INSERT INTO tickets (order_id, code, qr_code, owner_id)
              VALUES (${order.id}, ${code}, ${signQr(code, order.event_id)}, ${order.customer_id})`;
   }
+
+  // notifikasi in-app (lonceng) di transaksi yang sama: ikut batal kalau pelunasan gagal
+  const [event] = await tx<{ title: string }[]>`SELECT title FROM events WHERE id = ${order.event_id}`;
+  const title = event?.title ?? "";
+  await tx`
+    INSERT INTO notifications (customer_id, title, message)
+    VALUES (${order.customer_id}, ${`Pembayaran berhasil: ${title}`},
+            ${`Pesanan #${order.id} lunas. ${order.quantity} e-ticket ${title} sudah ada di Tiket saya.`})
+  `;
+  return true;
 }

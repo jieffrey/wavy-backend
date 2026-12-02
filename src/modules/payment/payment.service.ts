@@ -2,6 +2,7 @@ import { sql } from "../../db/client";
 import { ok, fail, type Result } from "../../types/result";
 import { expireOrder } from "../../utils/order-expiry";
 import { markOrderPaid } from "../../utils/order-payment";
+import { paymentMode, type PaymentMode, type SimulatedMethod } from "../../utils/payment-mode";
 import { midtrans, midtransConfig, midtransSignature, MidtransError, type MidtransStatus } from "./midtrans.client";
 
 type OrderRow = {
@@ -53,7 +54,7 @@ export async function applyMidtransStatus(st: MidtransStatus): Promise<PaymentOu
 
     if (isSettled(st)) {
       // lunas lewat fungsi yang sama dengan approve manual EO
-      await markOrderPaid(tx, order, { ref: st.order_id, type: st.payment_type ?? null });
+      await markOrderPaid(tx, order, { method: "midtrans", ref: st.order_id, type: st.payment_type ?? null });
       return "paid";
     }
     // percobaan lama yang gagal tidak boleh membatalkan percobaan bayar yang lebih baru
@@ -69,6 +70,28 @@ export async function applyMidtransStatus(st: MidtransStatus): Promise<PaymentOu
 }
 
 export const paymentService = {
+  // publik: klien memilih UI bayar (halaman simulasi atau Snap) sesuai mode backend
+  config(): Result<{ mode: PaymentMode; order_expiry_minutes: number }> {
+    return ok({ mode: paymentMode(), order_expiry_minutes: 15 });
+  },
+
+  // PAYMENT_MODE=simulation: customer menekan "Bayar sekarang" di halaman bayar Wavy.
+  // Pemeriksaan sama dengan pelunasan lain (milik customer, masih pending, belum expired) di bawah row lock,
+  // lalu markOrderPaid. Order yang sudah lunas -> 409 ORDER_ALREADY_PAID, tidak ada tiket ganda.
+  async simulate(customerId: number, id: number, method: SimulatedMethod): Promise<Result<{ id: number; status: string }>> {
+    if (!Number.isSafeInteger(id)) return fail(404, "order not found");
+    return sql.begin(async (tx): Promise<Result<{ id: number; status: string }>> => {
+      await expireOrder(tx, id);
+      const [order] = await tx<OrderRow[]>`SELECT * FROM orders WHERE id = ${id} AND customer_id = ${customerId} FOR UPDATE`;
+      if (!order) return fail(404, "order not found");
+      if (order.status === "paid") return fail(409, "order has already been paid", "ORDER_ALREADY_PAID");
+      if (order.status === "expired") return fail(409, "order has expired", "ORDER_EXPIRED");
+      if (order.status !== "pending_payment") return fail(409, "order is not pending payment", "ORDER_NOT_PENDING");
+      await markOrderPaid(tx, order, { method: "simulation", type: method });
+      return ok({ id: order.id, status: "paid" });
+    });
+  },
+
   async pay(customerId: number, id: number): Promise<Result<{ token: string; redirect_url: string }>> {
     if (!midtransConfig().configured) return fail(503, "payment gateway is not configured", "PAYMENT_NOT_CONFIGURED");
 
