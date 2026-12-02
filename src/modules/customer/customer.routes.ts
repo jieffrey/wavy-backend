@@ -21,7 +21,11 @@ customerRoutes.post(
     if (qty) return c.json(errorBody(qty.message, "INVALID_QUANTITY"), 400);
     const first = issues[0];
     const field = first?.path.join(".");
-    return c.json(errorBody(field ? `${field}: ${first.message}` : "invalid request body", "VALIDATION_ERROR"), 400);
+    // field = path field pertama yang salah (mis. "holders.1.id_number") untuk pesan inline di klien
+    return c.json(
+      errorBody(field ? `${field}: ${first.message}` : "invalid request body", "VALIDATION_ERROR", field ? { field } : undefined),
+      400
+    );
   }),
   customerController.createOrder
 );
@@ -32,6 +36,8 @@ customerRoutes.get("/orders/:id", customerAuth, customerController.getOrder);
 customerRoutes.post("/orders/:id/cancel", customerAuth, customerController.cancelOrder);
 
 customerRoutes.get("/me", customerAuth, customerController.profile);
+// prefill form checkout: satu-satunya respons yang memuat NIK utuh (milik customer itu sendiri)
+customerRoutes.get("/me/checkout-profile", customerAuth, customerController.checkoutProfile);
 customerRoutes.patch(
   "/me",
   customerAuth,

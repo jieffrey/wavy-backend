@@ -21,6 +21,8 @@ export const customerController = {
 
   profile: async (c: Context<AppEnv>) => respond(c)(await customerService.profile(c.get("customerId"))),
 
+  checkoutProfile: async (c: Context<AppEnv>) => respond(c)(await customerService.checkoutProfile(c.get("customerId"))),
+
   updateProfile: async (c: Context<AppEnv>) => {
     const body = validBody<z.output<typeof profileSchema>>(c);
     return respond(c)(await customerService.updateProfile(c.get("customerId"), body));
