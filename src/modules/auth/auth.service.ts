@@ -30,11 +30,20 @@ export const authService = {
       await sql`INSERT INTO customers (email) VALUES (${email})`;
     }
     const code = Math.floor(100000 + Math.random() * 900000).toString();
-    await sql`
+    const [otp] = await sql<{ id: number }[]>`
       INSERT INTO otp_codes (email, code, expires_at)
       VALUES (${email}, ${code}, LOCALTIMESTAMP + interval '5 minutes')
+      RETURNING id
     `;
-    await sendOtpEmail(email, code);
+    try {
+      await sendOtpEmail(email, code);
+    } catch (e) {
+      // Email tidak terkirim: hapus OTP-nya supaya tidak ikut dihitung batas 3 permintaan/5 menit
+      // (pengguna tidak pernah menerima kode itu) dan balas 503 yang jelas, bukan 500 generik.
+      console.error("[auth] gagal mengirim OTP:", e);
+      await sql`DELETE FROM otp_codes WHERE id = ${otp.id}`;
+      return fail(503, "OTP email could not be sent, try again later", "EMAIL_UNAVAILABLE");
+    }
     return ok({ message: "OTP sent to email" });
   },
 

@@ -1,10 +1,16 @@
 import nodemailer from "nodemailer";
 import type { SendMailOptions } from "nodemailer";
 
+const smtpPort = Number(process.env.SMTP_PORT) || 587;
 const transport = nodemailer.createTransport({
   host: process.env.SMTP_HOST,
-  port: Number(process.env.SMTP_PORT),
-  secure: false,
+  port: smtpPort,
+  // 465 = TLS langsung; 587 = STARTTLS. Sebelumnya selalu false, jadi port 465 tidak bisa dipakai.
+  secure: smtpPort === 465,
+  // jangan biarkan request OTP menggantung lama saat SMTP tidak bisa dijangkau
+  connectionTimeout: 10_000,
+  greetingTimeout: 10_000,
+  socketTimeout: 20_000,
   auth: {
     user: process.env.SMTP_USER,
     pass: process.env.SMTP_PASS,
