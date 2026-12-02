@@ -90,10 +90,28 @@ export async function insertPendingOrder(
 export const orderStatus = async (id: number) =>
   (await sql<{ status: string }[]>`SELECT status FROM orders WHERE id = ${id}`)[0]?.status;
 
+// body POST /orders yang lolos validasi data pemesan (createOrderSchema)
+export const buyerData = {
+  full_name: "Budi Santoso",
+  email: "budi@test.local",
+  phone: "081234567890",
+  id_number: "3201010101010001",
+  birth_date: "2000-05-17",
+  gender: "L",
+  wa_consent: "Tidak",
+  agree_terms: true,
+  agree_data: true,
+};
+
+export const holdersFor = (quantity: number) =>
+  Array.from({ length: quantity }, (_, i) => ({ full_name: `Pemegang ${i + 1}`, id_number: `320101010101000${i + 1}` }));
+
 export const orderBody = (eventId: number, categoryId: number, quantity = 1) => ({
   event_id: eventId,
   ticket_category_id: categoryId,
   quantity,
+  ...buyerData,
+  holders: holdersFor(quantity),
 });
 
 export { sql };
