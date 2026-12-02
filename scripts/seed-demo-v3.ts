@@ -99,12 +99,16 @@ const STAFF: Record<Exclude<OrgKey, "senja">, { name: string; email: string }[]>
 };
 
 // Profil lengkap (migration 003) supaya halaman Informasi Personal (/me) langsung terisi; foto profil dibiarkan kosong.
-// name = depan + belakang, sama dengan aturan PATCH /me.
+// name = depan + belakang, sama dengan aturan PATCH /me. Data pemesan fiktif (NIK pola 9999..., WA 62812000000xx):
+// wa = nomor WhatsApp ternormalisasi yang disimpan di order (aturan checkout), phone = isian profil.
 const CUSTOMERS = [
-  { email: "demo.pembeli1@example.com", first: "Pembeli", last: "Demo Satu", phone: "+62 81200000001", birth: "1999-04-12", gender: "L" },
-  { email: "demo.pembeli2@example.com", first: "Pembeli", last: "Demo Dua", phone: "+62 81200000002", birth: "2001-09-23", gender: "P" },
-  { email: "demo.pembeli3@example.com", first: "Pembeli", last: "Demo Tiga", phone: "+62 81200000003", birth: "2003-01-05", gender: "P" },
+  { email: "demo.pembeli1@example.com", first: "Pembeli", last: "Demo Satu", phone: "+62 81200000001", wa: "6281200000001", nik: "9999010101000001", birth: "1999-04-12", gender: "L" },
+  { email: "demo.pembeli2@example.com", first: "Pembeli", last: "Demo Dua", phone: "+62 81200000002", wa: "6281200000002", nik: "9999010101000002", birth: "2001-09-23", gender: "P" },
+  { email: "demo.pembeli3@example.com", first: "Pembeli", last: "Demo Tiga", phone: "+62 81200000003", wa: "6281200000003", nik: "9999010101000003", birth: "2003-01-05", gender: "P" },
 ].map((c) => ({ ...c, name: `${c.first} ${c.last}` }));
+// pemegang tiket ke-n: tiket 1 = pemesan, sisanya teman fiktif
+const holderOf = (buyer: (typeof CUSTOMERS)[number], n: number) =>
+  n === 0 ? { name: buyer.name, nik: buyer.nik } : { name: `Teman ${n} ${buyer.name.split(" ").pop()}`, nik: `${buyer.nik.slice(0, 11)}${n}${buyer.nik.slice(-4)}` };
 
 const TERMS = [
   { title: "Tiket", items: ["Satu QR berlaku untuk satu orang.", "Tiket tidak dapat dikembalikan kecuali acara dibatalkan."] },
@@ -346,13 +350,15 @@ async function main() {
     }
 
     const customerIds: number[] = [];
-    for (const c of CUSTOMERS) {
+    for (const [i, c] of CUSTOMERS.entries()) {
+      // semua pembeli punya profil (migration 003); hanya pembeli 1 yang "simpan ke profil" di checkout (NIK ikut tersimpan)
+      const saved = i === 0;
       const [row] = await tx<{ id: number }[]>`
-        INSERT INTO customers (email, name, first_name, last_name, phone, birth_date, gender)
-        VALUES (${c.email}, ${c.name}, ${c.first}, ${c.last}, ${c.phone}, ${c.birth}, ${c.gender})
+        INSERT INTO customers (email, name, first_name, last_name, phone, id_number, birth_date, gender)
+        VALUES (${c.email}, ${c.name}, ${c.first}, ${c.last}, ${c.phone}, ${saved ? c.nik : ""}, ${c.birth}, ${c.gender})
         ON CONFLICT (email) DO UPDATE SET
           name = EXCLUDED.name, first_name = EXCLUDED.first_name, last_name = EXCLUDED.last_name,
-          phone = EXCLUDED.phone, birth_date = EXCLUDED.birth_date, gender = EXCLUDED.gender
+          phone = EXCLUDED.phone, id_number = EXCLUDED.id_number, birth_date = EXCLUDED.birth_date, gender = EXCLUDED.gender
         RETURNING id
       `;
       customerIds.push(row.id);
@@ -398,7 +404,8 @@ async function main() {
         const created = new Date(Date.now() - 2 * DAY);
         const [order] = await tx<{ id: number }[]>`
           INSERT INTO orders (customer_id, event_id, ticket_category_id, quantity, total_price, status, expires_at, created_at,
-                              paid_at, payment_method, verified_by, verified_by_organizer, full_name, email, wa_consent)
+                              paid_at, payment_method, verified_by, verified_by_organizer, full_name, email, wa_consent,
+                              phone, id_number, birth_date, gender)
           VALUES (${customerIds[o.buyer]}, ${ev.id}, ${categoryId}, ${o.quantity}, ${category.price * o.quantity}, ${o.status},
                   ${o.status === "pending_payment" ? new Date(Date.now() + 10 * 60_000) : new Date(created.getTime() + 15 * 60_000)},
                   ${o.status === "pending_payment" ? new Date() : created},
@@ -406,9 +413,16 @@ async function main() {
                   ${o.status === "paid" ? "manual" : null},
                   ${o.status === "paid" && e.org === "official" ? admin.id : null},
                   ${o.status === "paid" && e.org !== "official" ? orgId[e.org] : null},
-                  ${buyer.name}, ${buyer.email}, 'Tidak')
+                  ${buyer.name}, ${buyer.email}, 'Tidak', ${buyer.wa}, ${buyer.nik}, ${buyer.birth}, ${buyer.gender})
           RETURNING id
         `;
+        for (let t = 0; t < o.quantity; t++) {
+          const h = holderOf(buyer, t);
+          await tx`INSERT INTO order_holders (order_id, position, full_name, id_number) VALUES (${order.id}, ${t + 1}, ${h.name}, ${h.nik})`;
+        }
+        await tx`INSERT INTO order_consents (order_id, customer_id, consent_type, version)
+                 VALUES (${order.id}, ${customerIds[o.buyer]}, 'terms', '2026-11-28'),
+                        (${order.id}, ${customerIds[o.buyer]}, 'data_processing', '2026-11-28')`;
         if (o.status !== "paid") continue;
         await tx`UPDATE ticket_categories SET sold = sold + ${o.quantity} WHERE id = ${categoryId}`;
         for (let t = 0; t < o.quantity; t++) {
@@ -417,9 +431,10 @@ async function main() {
           const staffId = assigned[0] ?? null;
           const scannedAt = isScanned ? new Date(Math.min(e.date.getTime(), Date.now()) - (30 - t) * 60_000) : null;
           const [ticket] = await tx<{ id: number }[]>`
-            INSERT INTO tickets (order_id, owner_id, code, qr_code, is_scanned, scanned_at, scanned_by_staff, scanned_device)
+            INSERT INTO tickets (order_id, owner_id, code, qr_code, is_scanned, scanned_at, scanned_by_staff, scanned_device,
+                                 holder_name, holder_id_number)
             VALUES (${order.id}, ${customerIds[o.buyer]}, ${code}, ${signQr(code, ev.id)}, ${isScanned}, ${scannedAt},
-                    ${isScanned ? staffId : null}, ${isScanned ? "demo-hp-1" : ""})
+                    ${isScanned ? staffId : null}, ${isScanned ? "demo-hp-1" : ""}, ${holderOf(buyer, t).name}, ${holderOf(buyer, t).nik})
             RETURNING id
           `;
           // scan ganda: perangkat petugas kedua memindai tiket yang sama 2 menit kemudian
