@@ -97,11 +97,15 @@ const STAFF: Record<Exclude<OrgKey, "senja">, { name: string; email: string }[]>
   ],
 };
 
+// data pemesan fiktif (NIK pola 9999..., nomor WA 62812000000xx) — bukan data orang sungguhan
 const CUSTOMERS = [
-  { email: "demo.pembeli1@example.com", name: "Pembeli Demo Satu" },
-  { email: "demo.pembeli2@example.com", name: "Pembeli Demo Dua" },
-  { email: "demo.pembeli3@example.com", name: "Pembeli Demo Tiga" },
+  { email: "demo.pembeli1@example.com", name: "Pembeli Demo Satu", phone: "6281200000001", nik: "9999010101000001", gender: "L" },
+  { email: "demo.pembeli2@example.com", name: "Pembeli Demo Dua", phone: "6281200000002", nik: "9999010101000002", gender: "P" },
+  { email: "demo.pembeli3@example.com", name: "Pembeli Demo Tiga", phone: "6281200000003", nik: "9999010101000003", gender: "L" },
 ];
+// pemegang tiket ke-n: tiket 1 = pemesan, sisanya teman fiktif
+const holderOf = (buyer: (typeof CUSTOMERS)[number], n: number) =>
+  n === 0 ? { name: buyer.name, nik: buyer.nik } : { name: `Teman ${n} ${buyer.name.split(" ").pop()}`, nik: `${buyer.nik.slice(0, 11)}${n}${buyer.nik.slice(-4)}` };
 
 const TERMS = [
   { title: "Tiket", items: ["Satu QR berlaku untuk satu orang.", "Tiket tidak dapat dikembalikan kecuali acara dibatalkan."] },
@@ -341,10 +345,14 @@ async function main() {
     }
 
     const customerIds: number[] = [];
-    for (const c of CUSTOMERS) {
+    for (const [i, c] of CUSTOMERS.entries()) {
+      // pembeli 1 sudah "simpan ke profil" (prefill checkout lengkap); pembeli 2 & 3 hanya nama
+      const saved = i === 0;
       const [row] = await tx<{ id: number }[]>`
-        INSERT INTO customers (email, name) VALUES (${c.email}, ${c.name})
-        ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name
+        INSERT INTO customers (email, name, phone, id_number, birth_date, gender)
+        VALUES (${c.email}, ${c.name}, ${saved ? c.phone : ""}, ${saved ? c.nik : ""}, ${saved ? "2000-01-01" : null}, ${saved ? c.gender : ""})
+        ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name, phone = EXCLUDED.phone, id_number = EXCLUDED.id_number,
+          birth_date = EXCLUDED.birth_date, gender = EXCLUDED.gender
         RETURNING id
       `;
       customerIds.push(row.id);
@@ -390,7 +398,8 @@ async function main() {
         const created = new Date(Date.now() - 2 * DAY);
         const [order] = await tx<{ id: number }[]>`
           INSERT INTO orders (customer_id, event_id, ticket_category_id, quantity, total_price, status, expires_at, created_at,
-                              paid_at, payment_method, verified_by, verified_by_organizer, full_name, email, wa_consent)
+                              paid_at, payment_method, verified_by, verified_by_organizer, full_name, email, wa_consent,
+                              phone, id_number, birth_date, gender)
           VALUES (${customerIds[o.buyer]}, ${ev.id}, ${categoryId}, ${o.quantity}, ${category.price * o.quantity}, ${o.status},
                   ${o.status === "pending_payment" ? new Date(Date.now() + 10 * 60_000) : new Date(created.getTime() + 15 * 60_000)},
                   ${o.status === "pending_payment" ? new Date() : created},
@@ -398,9 +407,16 @@ async function main() {
                   ${o.status === "paid" ? "manual" : null},
                   ${o.status === "paid" && e.org === "official" ? admin.id : null},
                   ${o.status === "paid" && e.org !== "official" ? orgId[e.org] : null},
-                  ${buyer.name}, ${buyer.email}, 'Tidak')
+                  ${buyer.name}, ${buyer.email}, 'Tidak', ${buyer.phone}, ${buyer.nik}, '2000-01-01', ${buyer.gender})
           RETURNING id
         `;
+        for (let t = 0; t < o.quantity; t++) {
+          const h = holderOf(buyer, t);
+          await tx`INSERT INTO order_holders (order_id, position, full_name, id_number) VALUES (${order.id}, ${t + 1}, ${h.name}, ${h.nik})`;
+        }
+        await tx`INSERT INTO order_consents (order_id, customer_id, consent_type, version)
+                 VALUES (${order.id}, ${customerIds[o.buyer]}, 'terms', '2026-11-28'),
+                        (${order.id}, ${customerIds[o.buyer]}, 'data_processing', '2026-11-28')`;
         if (o.status !== "paid") continue;
         await tx`UPDATE ticket_categories SET sold = sold + ${o.quantity} WHERE id = ${categoryId}`;
         for (let t = 0; t < o.quantity; t++) {
@@ -409,9 +425,10 @@ async function main() {
           const staffId = assigned[0] ?? null;
           const scannedAt = isScanned ? new Date(Math.min(e.date.getTime(), Date.now()) - (30 - t) * 60_000) : null;
           const [ticket] = await tx<{ id: number }[]>`
-            INSERT INTO tickets (order_id, owner_id, code, qr_code, is_scanned, scanned_at, scanned_by_staff, scanned_device)
+            INSERT INTO tickets (order_id, owner_id, code, qr_code, is_scanned, scanned_at, scanned_by_staff, scanned_device,
+                                 holder_name, holder_id_number)
             VALUES (${order.id}, ${customerIds[o.buyer]}, ${code}, ${signQr(code, ev.id)}, ${isScanned}, ${scannedAt},
-                    ${isScanned ? staffId : null}, ${isScanned ? "demo-hp-1" : ""})
+                    ${isScanned ? staffId : null}, ${isScanned ? "demo-hp-1" : ""}, ${holderOf(buyer, t).name}, ${holderOf(buyer, t).nik})
             RETURNING id
           `;
           // scan ganda: perangkat petugas kedua memindai tiket yang sama 2 menit kemudian
