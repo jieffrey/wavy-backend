@@ -109,7 +109,7 @@ export const staffService = {
     const access = await assignedEvent(staff, eventId);
     if (!access.ok) return access;
     const tickets = await sql<ManifestTicket[]>`
-      SELECT t.id, t.code, tc.name AS category, COALESCE(NULLIF(c.name, ''), 'Pemilik tiket') AS owner_name,
+      SELECT t.id, t.code, tc.name AS category, COALESCE(NULLIF(t.holder_name, ''), NULLIF(c.name, ''), 'Pemilik tiket') AS owner_name,
         CASE WHEN t.is_scanned THEN 'scanned' ELSE 'valid' END AS status, t.scanned_at
       FROM tickets t
       JOIN orders o ON o.id = t.order_id

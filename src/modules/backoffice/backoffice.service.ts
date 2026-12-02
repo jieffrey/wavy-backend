@@ -7,6 +7,7 @@ import type { eventSchema, ticketCategorySchema, artistSchema, termsSchema } fro
 import { verifyQr } from "../../utils/ticket-signing";
 import { notificationService } from "../notification/notification.service";
 import { expireAll, expireByCategory, expireByEvent, expireOrder } from "../../utils/order-expiry";
+import { withMaskedNik } from "../../utils/buyer-data";
 import { markOrderPaid } from "../../utils/order-payment";
 import { activePendingSql, categoryStatesSql, remainingQuotaSql } from "../../utils/quota";
 import {
@@ -214,6 +215,7 @@ const withSalesStatus = ({ db_now, cats, ...row }: EventListRow) => ({
 });
 
 type OrderListRow = OrderRow & {
+  id_number: string;
   paid_at: Date | null;
   event_title: string;
   organizer_id: number;
@@ -226,7 +228,11 @@ type OrderListRow = OrderRow & {
 type OrderFilters = { status?: string; eventId?: number; id?: number; organizerId?: number; q?: string };
 
 // Satu bentuk baris order untuk list, detail, export, dan recent_orders dashboard.
-export const selectOrders = (actor: Actor, f: OrderFilters, limit?: number) => sql<OrderListRow[]>`
+// NIK pemesan selalu ter-mask (EO/admin tidak butuh NIK utuh; export tidak memuat NIK sama sekali).
+export const selectOrders = async (actor: Actor, f: OrderFilters, limit?: number): Promise<OrderListRow[]> =>
+  (await selectOrderRows(actor, f, limit)).map(withMaskedNik);
+
+const selectOrderRows = (actor: Actor, f: OrderFilters, limit?: number) => sql<OrderListRow[]>`
   SELECT o.*, e.title AS event_title, e.organizer_id, org.name AS organizer_name, tc.name AS category_name,
     c.name AS customer_name, c.email AS customer_email,
     COALESCE(va.name, vo.name) AS verified_by_name
@@ -854,8 +860,8 @@ export const backofficeService = {
     if (!access.ok) return access;
     await expireOrder(sql, id);
     const [order] = await selectOrders(actor, { id });
-    const tickets = await sql<{ id: number; code: string; is_scanned: boolean }[]>`
-      SELECT id, code, is_scanned FROM tickets WHERE order_id = ${id} ORDER BY id
+    const tickets = await sql<{ id: number; code: string; is_scanned: boolean; holder_name: string }[]>`
+      SELECT id, code, is_scanned, holder_name FROM tickets WHERE order_id = ${id} ORDER BY id
     `;
     return ok({ ...order, tickets });
   },
