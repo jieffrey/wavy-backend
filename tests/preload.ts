@@ -26,8 +26,9 @@ if (!["localhost", "127.0.0.1", "::1", "[::1]"].includes(parsed.hostname)) {
 process.env.DATABASE_URL = testUrl;
 process.env.DATABASE_SSL ??= "disable";
 process.env.JWT_SECRET ??= "wavy-test-secret";
-// kunci Ed25519 sekali pakai untuk QR tiket di test
-if (!process.env.TICKET_SIGNING_KEY) {
+// kunci Ed25519 sekali pakai untuk QR tiket di test — selalu override,
+// karena Bun otomatis memuat .env dan test tidak boleh memakai kunci asli
+{
   const { generateSigningKey } = await import("../src/utils/ticket-signing");
   process.env.TICKET_SIGNING_KEY = generateSigningKey().TICKET_SIGNING_KEY;
   process.env.TICKET_SIGNING_KID = "test";
