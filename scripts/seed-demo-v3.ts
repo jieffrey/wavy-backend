@@ -4,7 +4,8 @@
 //   bun scripts/seed-demo-v3.ts                      -> dry-run: tampilkan target & isi yang akan dibuat
 //   bun scripts/seed-demo-v3.ts --confirm=<nama-db>  -> tulis (nama harus sama dengan database di DATABASE_URL)
 //
-// Syarat: skema v3 (migration 002) sudah ada — jalankan scripts/db-reset.ts dulu — dan belum ada data demo.
+// Syarat: semua migration sudah jalan (002 skema v3, 003 profil pelanggan) — scripts/db-reset.ts atau scripts/migrate.ts —
+// dan belum ada data demo.
 // Butuh TICKET_SIGNING_KEY (QR Ed25519) yang SAMA dengan backend, supaya QR hasil seed lolos verifikasi.
 // Kata sandi akun demo dibuat acak tiap run dan hanya dicetak di output (tidak disimpan di repo).
 // Semua ditulis dalam satu transaksi; gagal = tidak ada yang ditulis.
@@ -97,11 +98,13 @@ const STAFF: Record<Exclude<OrgKey, "senja">, { name: string; email: string }[]>
   ],
 };
 
+// Profil lengkap (migration 003) supaya halaman Informasi Personal (/me) langsung terisi; foto profil dibiarkan kosong.
+// name = depan + belakang, sama dengan aturan PATCH /me.
 const CUSTOMERS = [
-  { email: "demo.pembeli1@example.com", name: "Pembeli Demo Satu" },
-  { email: "demo.pembeli2@example.com", name: "Pembeli Demo Dua" },
-  { email: "demo.pembeli3@example.com", name: "Pembeli Demo Tiga" },
-];
+  { email: "demo.pembeli1@example.com", first: "Pembeli", last: "Demo Satu", phone: "+62 81200000001", birth: "1999-04-12", gender: "L" },
+  { email: "demo.pembeli2@example.com", first: "Pembeli", last: "Demo Dua", phone: "+62 81200000002", birth: "2001-09-23", gender: "P" },
+  { email: "demo.pembeli3@example.com", first: "Pembeli", last: "Demo Tiga", phone: "+62 81200000003", birth: "2003-01-05", gender: "P" },
+].map((c) => ({ ...c, name: `${c.first} ${c.last}` }));
 
 const TERMS = [
   { title: "Tiket", items: ["Satu QR berlaku untuk satu orang.", "Tiket tidak dapat dikembalikan kecuali acara dibatalkan."] },
@@ -272,6 +275,8 @@ async function main() {
 
   const [schema] = await sql<{ ok: boolean }[]>`SELECT to_regclass('public.organizers') IS NOT NULL AS ok`;
   if (!schema.ok) throw new Error("skema v3 belum ada; jalankan scripts/db-reset.ts atau scripts/migrate.ts dulu");
+  const [profile] = await sql<{ ok: boolean }[]>`SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '003') AS ok`;
+  if (!profile.ok) throw new Error("kolom profil pelanggan (migration 003) belum ada; jalankan scripts/migrate.ts dulu");
   const existing = await sql<{ email: string }[]>`SELECT email FROM organizers WHERE email IN ${sql(Object.values(ORGS).map((o) => o.email))}`;
   if (existing.length) throw new Error(`data demo sudah ada (EO: ${existing.map((r) => r.email).join(", ")}); tidak ditulis ulang`);
   const kid = publicKeys()[0].kid; // gagal di sini bila TICKET_SIGNING_KEY belum di-set
@@ -343,8 +348,11 @@ async function main() {
     const customerIds: number[] = [];
     for (const c of CUSTOMERS) {
       const [row] = await tx<{ id: number }[]>`
-        INSERT INTO customers (email, name) VALUES (${c.email}, ${c.name})
-        ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name
+        INSERT INTO customers (email, name, first_name, last_name, phone, birth_date, gender)
+        VALUES (${c.email}, ${c.name}, ${c.first}, ${c.last}, ${c.phone}, ${c.birth}, ${c.gender})
+        ON CONFLICT (email) DO UPDATE SET
+          name = EXCLUDED.name, first_name = EXCLUDED.first_name, last_name = EXCLUDED.last_name,
+          phone = EXCLUDED.phone, birth_date = EXCLUDED.birth_date, gender = EXCLUDED.gender
         RETURNING id
       `;
       customerIds.push(row.id);
