@@ -19,8 +19,23 @@ const transport = nodemailer.createTransport({
 
 // Satu pintu pengiriman email. Test mengganti mailer.send supaya tidak menyentuh SMTP.
 export const mailer = {
-  send: (options: SendMailOptions) => transport.sendMail(options),
+  send: (options: SendMailOptions) => sendOrLog(options),
 };
+
+// Khusus lokal: DEV_EMAIL_LOG=true -> kalau SMTP gagal (mis. jaringan memblokir port 587/465),
+// isi email ditulis ke terminal backend supaya kode OTP/verifikasi tetap bisa dipakai.
+// Jangan diaktifkan di production.
+async function sendOrLog(options: SendMailOptions) {
+  try {
+    return await transport.sendMail(options);
+  } catch (e) {
+    if (process.env.DEV_EMAIL_LOG !== "true") throw e;
+    console.warn(
+      `\n[DEV_EMAIL_LOG] SMTP gagal (${(e as Error).message}); email TIDAK terkirim, isinya:\n` +
+        `  to: ${options.to}\n  subject: ${options.subject}\n  ${String(options.text).replace(/\n/g, "\n  ")}\n`,
+    );
+  }
+}
 
 export async function sendOtpEmail(to: string, code: string) {
   await mailer.send({
