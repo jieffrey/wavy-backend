@@ -223,8 +223,9 @@ Saat publish, follower artist + subscriber notify-me dapat notifikasi (cek tabel
 | 4.2 | GET | `/orders/history` | ✓ | Riwayat order (+ `event_title`, `category_name`, `poster_url`, `event_date`, `venue`) |
 | 4.3 | GET | `/orders/:id` | ✓ | Detail order (kolom tambahan sama dengan 4.2) |
 | 4.4 | GET | `/me/level` | ✓ | Level gamifikasi dari jumlah konser berbayar |
-| 4.5 | GET | `/me` | ✓ | Profil `{ id, email, name, phone, needs_name }` |
-| 4.6 | PATCH | `/me` | ✓ | Body `{ name, phone? }` — `name` 2–80 karakter, `phone` angka/+/-/spasi ≤ 30. `400 VALIDATION_ERROR` + `field` |
+| 4.5 | GET | `/me` | ✓ | Profil `{ id, email, name, phone, first_name, last_name, birth_date (YYYY-MM-DD), gender (L/P), avatar_url, needs_name }`. `birth_date`/`gender` yang belum diisi diambil dari pesanan terakhir akun |
+| 4.6 | PATCH | `/me` | ✓ | Body `{ name }` (langkah isi nama setelah OTP, dipecah jadi depan/belakang) **atau** `{ first_name, last_name?, phone?, birth_date?, gender?, avatar_url? }` (Informasi Personal). Field yang tidak dikirim tidak diubah; `birth_date`/`gender`/`avatar_url` boleh `null`. `birth_date` 1900-01-01 s.d. hari ini, `gender` `L`/`P`, `avatar_url` hanya URL `res.cloudinary.com`. `400 VALIDATION_ERROR` + `field` |
+| 4.7 | POST | `/me/avatar/sign` | ✓ | Tanda tangan upload foto profil ke Cloudinary (folder `wavy/customers`). `503 UPLOAD_NOT_CONFIGURED` tanpa env Cloudinary |
 
 **4.1** Body: `{ "event_id", "ticket_category_id", "quantity" }` → `201`
 - `400` jika kategori bukan milik event / stok kurang.

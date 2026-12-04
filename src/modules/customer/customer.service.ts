@@ -38,12 +38,49 @@ type OrderViewRow = OrderRow & {
 };
 type OrderInput = z.output<typeof createOrderSchema>;
 type ProfileInput = z.output<typeof profileSchema>;
-type Profile = { id: number; email: string; name: string | null; phone: string; needs_name: boolean };
+type ProfileRow = {
+  id: number;
+  email: string;
+  name: string | null;
+  phone: string;
+  first_name: string | null;
+  last_name: string | null;
+  /** YYYY-MM-DD (to_char), bukan Date, supaya tidak bergeser zona waktu */
+  birth_date: string | null;
+  gender: "L" | "P" | null;
+  avatar_url: string | null;
+};
+type Profile = ProfileRow & { needs_name: boolean };
 
-const profileOf = (c: { id: number; email: string; name: string | null; phone: string }): Profile => ({
-  ...c,
-  needs_name: !c.name?.trim(),
-});
+const profileOf = (c: ProfileRow): Profile => ({ ...c, needs_name: !c.name?.trim() });
+// Tanggal lahir & jenis kelamin yang belum diisi di profil diambil dari pesanan terakhir akun ini
+// (form checkout menanyakan keduanya), supaya form Informasi Personal langsung terisi.
+// Nilai profil tetap diutamakan; fallback baru tersimpan ke profil saat pengguna menekan Simpan.
+const profileColumns = () => sql`
+  id, email, name, phone, first_name, last_name,
+  to_char(
+    COALESCE(
+      birth_date,
+      (SELECT o.birth_date FROM orders o
+       WHERE o.customer_id = customers.id AND o.birth_date BETWEEN DATE '1900-01-01' AND CURRENT_DATE
+       ORDER BY o.created_at DESC LIMIT 1)
+    ),
+    'YYYY-MM-DD'
+  ) AS birth_date,
+  COALESCE(
+    gender,
+    (SELECT o.gender FROM orders o
+     WHERE o.customer_id = customers.id AND o.gender IN ('L', 'P')
+     ORDER BY o.created_at DESC LIMIT 1)
+  ) AS gender,
+  avatar_url
+`;
+
+// nama lengkap -> depan (kata pertama) + belakang (sisanya); sama dengan backfill di migration 003
+const splitName = (full: string) => {
+  const [first, ...rest] = full.trim().split(/\s+/);
+  return { first: first ?? "", last: rest.join(" ") || null };
+};
 type EventSalesRow = SalesWindow & { now: Date; organizer_status: string };
 
 // LEFT JOIN: order lama tetap tampil walau event/kategorinya sudah tidak ada
@@ -184,18 +221,34 @@ export const customerService = {
   },
 
   async profile(customerId: number): Promise<Result<Profile>> {
-    const [c] = await sql<{ id: number; email: string; name: string | null; phone: string }[]>`
-      SELECT id, email, name, phone FROM customers WHERE id = ${customerId}
-    `;
+    const [c] = await sql<ProfileRow[]>`SELECT ${profileColumns()} FROM customers WHERE id = ${customerId}`;
     if (!c) return fail(404, "customer not found");
     return ok(profileOf(c));
   },
 
   async updateProfile(customerId: number, input: ProfileInput): Promise<Result<Profile>> {
-    const [c] = await sql<{ id: number; email: string; name: string | null; phone: string }[]>`
-      UPDATE customers SET name = ${input.name}, phone = ${input.phone ?? sql`phone`}
+    // first_name dikirim (form Informasi Personal) -> nama lengkap = depan + belakang; kalau hanya name (langkah OTP) -> dipecah
+    let first: string;
+    let last: string | null;
+    if (input.first_name !== undefined) {
+      first = input.first_name;
+      last = input.last_name?.trim() || null;
+    } else {
+      ({ first, last } = splitName(input.name!));
+    }
+    const name = last ? `${first} ${last}` : first;
+    const keep = <T>(v: T | undefined, column: string) => (v === undefined ? sql(column) : v);
+    const [c] = await sql<ProfileRow[]>`
+      UPDATE customers SET
+        name = ${name},
+        first_name = ${first},
+        last_name = ${last},
+        phone = ${keep(input.phone, "phone")},
+        birth_date = ${keep(input.birth_date, "birth_date")},
+        gender = ${keep(input.gender, "gender")},
+        avatar_url = ${keep(input.avatar_url, "avatar_url")}
       WHERE id = ${customerId}
-      RETURNING id, email, name, phone
+      RETURNING ${profileColumns()}
     `;
     if (!c) return fail(404, "customer not found");
     return ok(profileOf(c));

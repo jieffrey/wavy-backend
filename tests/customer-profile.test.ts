@@ -68,6 +68,76 @@ describe("satu alur masuk/daftar: email -> OTP -> isi nama", () => {
     expect(keep.body).toMatchObject({ name: "Sari Dewi", phone: "0812" });
   });
 
+  test("PATCH /me { name }: nama lengkap dipecah jadi nama depan & belakang", async () => {
+    const token = (await login(uniqEmail())).body.access_token;
+    const saved = await call("PATCH", "/me", token, { name: "Budi  Santoso Putra" });
+    expect(saved.body).toMatchObject({ first_name: "Budi", last_name: "Santoso Putra" });
+    const single = await call("PATCH", "/me", token, { name: "Sari" });
+    expect(single.body).toMatchObject({ name: "Sari", first_name: "Sari", last_name: null });
+  });
+
+  test("Informasi Personal: simpan depan/belakang, telepon, tanggal lahir, jenis kelamin, foto; GET mengembalikan yang sama", async () => {
+    const token = (await login(uniqEmail())).body.access_token;
+    const form = {
+      first_name: " Kalsah ",
+      last_name: "Al Kautsar",
+      phone: "+62 81234567890",
+      birth_date: "2004-02-29",
+      gender: "L",
+      avatar_url: "https://res.cloudinary.com/demo/image/upload/v1/wavy/customers/a.jpg",
+    };
+    const saved = await call("PATCH", "/me", token, form);
+    expect(saved.status).toBe(200);
+    const expected = { ...form, first_name: "Kalsah", name: "Kalsah Al Kautsar", needs_name: false };
+    expect(saved.body).toMatchObject(expected);
+    expect((await call("GET", "/me", token)).body).toMatchObject(expected);
+
+    // field yang tidak dikirim dipertahankan; null mengosongkan
+    const partial = await call("PATCH", "/me", token, { first_name: "Kalsah", last_name: "", gender: null });
+    expect(partial.body).toMatchObject({
+      name: "Kalsah",
+      last_name: null,
+      gender: null,
+      phone: form.phone,
+      birth_date: form.birth_date,
+      avatar_url: form.avatar_url,
+    });
+  });
+
+  test("GET /me: tanggal lahir & jenis kelamin kosong diambil dari pesanan terakhir; nilai profil tetap diutamakan", async () => {
+    const { createCustomer, createEventWithCategory, insertPendingOrder } = await import("./helpers");
+    const customer = await createCustomer();
+    const ev = await createEventWithCategory();
+    const older = await insertPendingOrder(customer.id, ev.eventId, ev.categoryId, 1, 10);
+    const newer = await insertPendingOrder(customer.id, ev.eventId, ev.categoryId, 1, 10);
+    await sql`UPDATE orders SET birth_date = '1990-01-01', gender = 'P', created_at = now() - interval '1 day' WHERE id = ${older}`;
+    await sql`UPDATE orders SET birth_date = '2002-07-17', gender = 'L' WHERE id = ${newer}`;
+    // pesanan tanpa data (gender '' default) tidak menimpa
+    await insertPendingOrder(customer.id, ev.eventId, ev.categoryId, 1, 10);
+
+    const me = await call("GET", "/me", customer.token);
+    expect(me.body).toMatchObject({ birth_date: "2002-07-17", gender: "L" });
+
+    await call("PATCH", "/me", customer.token, { first_name: "Rina", birth_date: "1995-05-05", gender: "P" });
+    expect((await call("GET", "/me", customer.token)).body).toMatchObject({ birth_date: "1995-05-05", gender: "P" });
+  });
+
+  test("Informasi Personal: validasi per field", async () => {
+    const token = (await login(uniqEmail())).body.access_token;
+    const bad = async (body: object, field: string) => {
+      const res = await call("PATCH", "/me", token, body);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatchObject({ code: "VALIDATION_ERROR", field });
+    };
+    await bad({}, "name");
+    await bad({ first_name: "" }, "first_name");
+    await bad({ first_name: "A", birth_date: "2004-02-30" }, "birth_date");
+    await bad({ first_name: "A", birth_date: "3000-01-01" }, "birth_date");
+    await bad({ first_name: "A", birth_date: "1899-12-31" }, "birth_date");
+    await bad({ first_name: "A", gender: "X" }, "gender");
+    await bad({ first_name: "A", avatar_url: "https://evil.example/a.jpg" }, "avatar_url");
+  });
+
   test("tanpa token -> 401; /auth/register sudah dihapus", async () => {
     expect((await call("GET", "/me")).status).toBe(401);
     expect((await call("PATCH", "/me", undefined, { name: "X Y" })).status).toBe(401);

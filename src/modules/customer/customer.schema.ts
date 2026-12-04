@@ -22,13 +22,50 @@ export const createOrderSchema = z.object({
   wa_consent: z.enum(["Ya", "Tidak"]).optional().nullable(),
 });
 
-// PATCH /me: nama wajib (langkah "isi nama" setelah OTP untuk akun baru), telepon opsional.
-export const profileSchema = z.object({
-  name: z.string().trim().min(2, "name must be at least 2 characters").max(80, "name must be at most 80 characters"),
-  phone: z
-    .string()
-    .trim()
-    .max(30, "phone must be at most 30 characters")
-    .regex(/^[0-9+\-\s]*$/, "phone may only contain digits, +, - and spaces")
-    .optional(),
-});
+const isValidDate = (s: string) => {
+  const d = new Date(`${s}T00:00:00Z`);
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+};
+
+// PATCH /me — dua bentuk:
+// 1. langkah "isi nama" setelah OTP: { name } (nama lengkap, dipecah jadi depan/belakang di service)
+// 2. halaman Informasi Personal: { first_name, last_name?, phone?, birth_date?, gender?, avatar_url? }
+// Field yang tidak dikirim tidak diubah; birth_date/gender/avatar_url boleh null untuk mengosongkan.
+export const profileSchema = z
+  .object({
+    name: z.string().trim().min(2, "name must be at least 2 characters").max(80, "name must be at most 80 characters").optional(),
+    first_name: z
+      .string()
+      .trim()
+      .min(1, "first_name is required")
+      .max(40, "first_name must be at most 40 characters")
+      .optional(),
+    last_name: z.string().trim().max(39, "last_name must be at most 39 characters").optional(),
+    phone: z
+      .string()
+      .trim()
+      .max(30, "phone must be at most 30 characters")
+      .regex(/^[0-9+\-\s]*$/, "phone may only contain digits, +, - and spaces")
+      .optional(),
+    birth_date: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "birth_date must be YYYY-MM-DD")
+      .refine(isValidDate, "birth_date is not a valid date")
+      .refine((s) => s >= "1900-01-01", "birth_date must be on or after 1900-01-01")
+      .refine((s) => s <= new Date().toISOString().slice(0, 10), "birth_date cannot be in the future")
+      .nullable()
+      .optional(),
+    gender: z.enum(["L", "P"], { invalid_type_error: "gender must be L or P" }).nullable().optional(),
+    // hanya hasil upload Cloudinary (POST /me/avatar/sign), bukan URL bebas
+    avatar_url: z
+      .string()
+      .trim()
+      .max(500, "avatar_url must be at most 500 characters")
+      .regex(/^https:\/\/res\.cloudinary\.com\/[^\s]+$/, "avatar_url must be a Cloudinary image URL")
+      .nullable()
+      .optional(),
+  })
+  .superRefine((d, ctx) => {
+    if (d.name === undefined && d.first_name === undefined)
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["name"], message: "name or first_name is required" });
+  });

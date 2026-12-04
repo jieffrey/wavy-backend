@@ -2,7 +2,8 @@ import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import type { AppEnv } from "../../middleware/auth.middleware";
 import { customerAuth } from "../../middleware/auth.middleware";
-import { errorBody } from "../../types/result";
+import { errorBody, respond } from "../../types/result";
+import { uploadService } from "../upload/upload.service";
 import { createOrderSchema, profileSchema } from "./customer.schema";
 import { customerController } from "./customer.controller";
 
@@ -47,5 +48,7 @@ customerRoutes.patch(
   customerController.updateProfile
 );
 customerRoutes.get("/me/level", customerAuth, customerController.level);
+// tanda tangan upload foto profil ke Cloudinary (file dikirim langsung dari browser; secret tetap di server)
+customerRoutes.post("/me/avatar/sign", customerAuth, (c) => respond(c)(uploadService.sign("avatar")));
 
 export default customerRoutes;
