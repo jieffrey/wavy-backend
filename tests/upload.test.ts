@@ -56,4 +56,23 @@ describe("signed upload Cloudinary", () => {
     const customer = await createCustomer();
     expect((await call("POST", "/backstage/uploads/sign", customer.token, { kind: "banner" })).status).toBe(401);
   });
+
+  test("POST /me/avatar/sign: foto profil pelanggan ke folder wavy/customers; tanpa env -> 503; tanpa token -> 401", async () => {
+    const customer = await createCustomer();
+    clearEnv();
+    const off = await call("POST", "/me/avatar/sign", customer.token);
+    expect(off.status).toBe(503);
+    expect(off.body.error.code).toBe("UPLOAD_NOT_CONFIGURED");
+
+    process.env.CLOUDINARY_CLOUD_NAME = "demo";
+    process.env.CLOUDINARY_API_KEY = "k";
+    process.env.CLOUDINARY_API_SECRET = "s";
+    const res = await call("POST", "/me/avatar/sign", customer.token);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ folder: "wavy/customers", upload_url: "https://api.cloudinary.com/v1_1/demo/image/upload" });
+    expect(res.body.signature).toBe(
+      signParams({ allowed_formats: res.body.allowed_formats, folder: "wavy/customers", timestamp: res.body.timestamp }, "s")
+    );
+    expect((await call("POST", "/me/avatar/sign")).status).toBe(401);
+  });
 });

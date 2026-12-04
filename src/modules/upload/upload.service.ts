@@ -6,13 +6,15 @@ import { ok, fail, type Result } from "../../types/result";
 // Env: CLOUDINARY_CLOUD_NAME + CLOUDINARY_API_KEY + CLOUDINARY_API_SECRET, atau CLOUDINARY_URL
 // (cloudinary://<api_key>:<api_secret>@<cloud_name>).
 
-export type UploadKind = "banner" | "poster" | "gallery" | "artist";
+// avatar = foto profil pelanggan (POST /me/avatar/sign); jenis lain hanya untuk backstage
+export type UploadKind = "banner" | "poster" | "gallery" | "artist" | "avatar";
 
 const FOLDERS: Record<UploadKind, string> = {
   banner: "wavy/events",
   poster: "wavy/events",
   gallery: "wavy/events",
   artist: "wavy/artists",
+  avatar: "wavy/customers",
 };
 const ALLOWED_FORMATS = "jpg,jpeg,png,webp";
 
