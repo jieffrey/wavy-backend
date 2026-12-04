@@ -104,6 +104,24 @@ describe("satu alur masuk/daftar: email -> OTP -> isi nama", () => {
     });
   });
 
+  test("GET /me: tanggal lahir & jenis kelamin kosong diambil dari pesanan terakhir; nilai profil tetap diutamakan", async () => {
+    const { createCustomer, createEventWithCategory, insertPendingOrder } = await import("./helpers");
+    const customer = await createCustomer();
+    const ev = await createEventWithCategory();
+    const older = await insertPendingOrder(customer.id, ev.eventId, ev.categoryId, 1, 10);
+    const newer = await insertPendingOrder(customer.id, ev.eventId, ev.categoryId, 1, 10);
+    await sql`UPDATE orders SET birth_date = '1990-01-01', gender = 'P', created_at = now() - interval '1 day' WHERE id = ${older}`;
+    await sql`UPDATE orders SET birth_date = '2002-07-17', gender = 'L' WHERE id = ${newer}`;
+    // pesanan tanpa data (gender '' default) tidak menimpa
+    await insertPendingOrder(customer.id, ev.eventId, ev.categoryId, 1, 10);
+
+    const me = await call("GET", "/me", customer.token);
+    expect(me.body).toMatchObject({ birth_date: "2002-07-17", gender: "L" });
+
+    await call("PATCH", "/me", customer.token, { first_name: "Rina", birth_date: "1995-05-05", gender: "P" });
+    expect((await call("GET", "/me", customer.token)).body).toMatchObject({ birth_date: "1995-05-05", gender: "P" });
+  });
+
   test("Informasi Personal: validasi per field", async () => {
     const token = (await login(uniqEmail())).body.access_token;
     const bad = async (body: object, field: string) => {

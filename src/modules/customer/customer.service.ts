@@ -53,8 +53,27 @@ type ProfileRow = {
 type Profile = ProfileRow & { needs_name: boolean };
 
 const profileOf = (c: ProfileRow): Profile => ({ ...c, needs_name: !c.name?.trim() });
+// Tanggal lahir & jenis kelamin yang belum diisi di profil diambil dari pesanan terakhir akun ini
+// (form checkout menanyakan keduanya), supaya form Informasi Personal langsung terisi.
+// Nilai profil tetap diutamakan; fallback baru tersimpan ke profil saat pengguna menekan Simpan.
 const profileColumns = () => sql`
-  id, email, name, phone, first_name, last_name, to_char(birth_date, 'YYYY-MM-DD') AS birth_date, gender, avatar_url
+  id, email, name, phone, first_name, last_name,
+  to_char(
+    COALESCE(
+      birth_date,
+      (SELECT o.birth_date FROM orders o
+       WHERE o.customer_id = customers.id AND o.birth_date BETWEEN DATE '1900-01-01' AND CURRENT_DATE
+       ORDER BY o.created_at DESC LIMIT 1)
+    ),
+    'YYYY-MM-DD'
+  ) AS birth_date,
+  COALESCE(
+    gender,
+    (SELECT o.gender FROM orders o
+     WHERE o.customer_id = customers.id AND o.gender IN ('L', 'P')
+     ORDER BY o.created_at DESC LIMIT 1)
+  ) AS gender,
+  avatar_url
 `;
 
 // nama lengkap -> depan (kata pertama) + belakang (sisanya); sama dengan backfill di migration 003
