@@ -1,7 +1,7 @@
 -- Data pemesan & pemegang tiket yang benar-benar dipakai (checkout web & mobile):
 --   order_holders   — nama + NIK per tiket di order (posisi 1..quantity), disalin ke tickets saat lunas
 --   order_consents  — persetujuan checkout sebagai record (jenis, versi dokumen, waktu)
---   customers.*     — data untuk prefill checkout ("simpan ke profil")
+--   customers.id_number — NIK untuk prefill checkout ("simpan ke profil"; tanggal lahir & gender dari 003)
 -- NIK = tepat 16 digit. Tidak pernah dikirim utuh di API kecuali GET /me/checkout-profile (pemiliknya sendiri).
 -- File ini tidak diedit setelah di-merge; perubahan = 006_...
 
@@ -34,8 +34,7 @@ CREATE TABLE order_consents (
 );
 CREATE INDEX idx_order_consents_customer ON order_consents (customer_id);
 
+-- birth_date & gender (NULL = belum diisi) sudah dibuat 003_customer_profile; di sini cukup NIK
 ALTER TABLE customers
   ADD COLUMN id_number text NOT NULL DEFAULT ''
-    CONSTRAINT customers_id_number_check CHECK (id_number = '' OR id_number ~ '^[0-9]{16}$'),
-  ADD COLUMN birth_date date,
-  ADD COLUMN gender text NOT NULL DEFAULT '' CONSTRAINT customers_gender_check CHECK (gender IN ('', 'L', 'P'));
+    CONSTRAINT customers_id_number_check CHECK (id_number = '' OR id_number ~ '^[0-9]{16}$');
