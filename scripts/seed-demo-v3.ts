@@ -4,7 +4,7 @@
 //   bun scripts/seed-demo-v3.ts                      -> dry-run: tampilkan target & isi yang akan dibuat
 //   bun scripts/seed-demo-v3.ts --confirm=<nama-db>  -> tulis (nama harus sama dengan database di DATABASE_URL)
 //
-// Syarat: semua migration sudah jalan (002 skema v3, 003 profil pelanggan, ... 007 venue) — scripts/db-reset.ts atau scripts/migrate.ts —
+// Syarat: semua migration sudah jalan (002 skema v3, 003 profil pelanggan, ... 008 venue) — scripts/db-reset.ts atau scripts/migrate.ts —
 // dan belum ada data demo.
 // Butuh TICKET_SIGNING_KEY (QR Ed25519) yang SAMA dengan backend, supaya QR hasil seed lolos verifikasi.
 // Kata sandi akun demo dibuat acak tiap run dan hanya dicetak di output (tidak disimpan di repo).
@@ -57,7 +57,7 @@ type EventSeed = {
   categories: CategorySeed[];
   orders?: OrderSeed[];
   staff?: number[]; // indeks staff EO yang ditugaskan
-  // venue 3D (migration 007): template + section -> nama kategori; section lain = belum dipetakan
+  // venue 3D (migration 008): template + section -> nama kategori; section lain = belum dipetakan
   venue3d?: { template: "stadium-outdoor" | "arena-indoor"; sections: [string, string][] };
 };
 
@@ -306,8 +306,8 @@ async function main() {
 
   const [schema] = await sql<{ ok: boolean }[]>`SELECT to_regclass('public.organizers') IS NOT NULL AS ok`;
   if (!schema.ok) throw new Error("skema v3 belum ada; jalankan scripts/db-reset.ts atau scripts/migrate.ts dulu");
-  const [profile] = await sql<{ ok: boolean }[]>`SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '007') AS ok`;
-  if (!profile.ok) throw new Error("skema belum terbaru (butuh sampai migration 007 venue); jalankan scripts/migrate.ts dulu");
+  const [profile] = await sql<{ ok: boolean }[]>`SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '008') AS ok`;
+  if (!profile.ok) throw new Error("skema belum terbaru (butuh sampai migration 008 venue); jalankan scripts/migrate.ts dulu");
   const existing = await sql<{ email: string }[]>`SELECT email FROM organizers WHERE email IN ${sql(Object.values(ORGS).map((o) => o.email))}`;
   if (existing.length) throw new Error(`data demo sudah ada (EO: ${existing.map((r) => r.email).join(", ")}); tidak ditulis ulang`);
   const kid = publicKeys()[0].kid; // gagal di sini bila TICKET_SIGNING_KEY belum di-set

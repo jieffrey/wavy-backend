@@ -365,10 +365,10 @@ Terapkan dulu: `bun scripts/migrate.ts` (membuat `organizer_bank_accounts`, `org
 
 Dokumen disimpan di database (bytea), bukan di Cloudinary/CDN publik.
 
-## Venue 3D & pemilih section (migration 007)
+## Venue 3D & pemilih section (migration 008)
 
 Layout venue disimpan sebagai data di `venue_templates.layout` (bentuk: `src/modules/venue/venue.layout.ts`).
-Migration 007 mengisi 2 template: `stadium-outdoor` (Stadion Outdoor) dan `arena-indoor` (Arena Indoor).
+Migration 008 mengisi 2 template: `stadium-outdoor` (Stadion Outdoor) dan `arena-indoor` (Arena Indoor).
 Section = potongan tribun (A1..An, B1..Bn) atau blok floor (VIP-1, FES-1, ...). Kuota tetap per kategori.
 
 | Method | Path | Auth | Isi |

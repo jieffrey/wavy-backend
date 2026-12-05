@@ -92,7 +92,7 @@ async function main() {
 
   const after = await tableCounts();
   printCounts("\nSetelah reset:", after);
-  // baris bawaan migration: organizers berisi tepat Wavy Official; venue_templates = 2 template (007)
+  // baris bawaan migration: organizers berisi tepat Wavy Official; venue_templates = 2 template (008)
   const seeded: Record<string, number> = { organizers: 1, venue_templates: 2 };
   const dirty = after.filter(
     (c) => !["admins", "schema_migrations"].includes(c.table) && c.rows !== (seeded[c.table] ?? 0)
