@@ -3,7 +3,7 @@ import { signBackstage } from "../src/middleware/auth.middleware";
 import server from "../src/index";
 import { call, createAdmin, sql } from "./helpers";
 
-// Rekening & Informasi Legal EO (migration 004): data per EO, nomor rekening disamarkan,
+// Rekening & Informasi Legal EO (migration 007): data per EO, nomor rekening disamarkan,
 // dokumen privat (bytea) dengan validasi isi file, status hanya bisa diverifikasi admin.
 
 const uniq = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
