@@ -67,12 +67,19 @@ export const flushWhatsApp = () => Promise.allSettled([...inflight]);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
+ * Titik tahan antrean untuk test (seperti whatsapp.provider): bila `gate` diisi, job menunggu promise itu sebelum
+ * membaca order. Produksi tidak pernah mengisinya, jadi perilaku tidak berubah.
+ */
+export const whatsappQueue: { gate: Promise<unknown> | null } = { gate: null };
+
+/**
  * Jadwalkan WA otomatis untuk order (tidak ditunggu pemanggil, tidak pernah melempar).
  * order_paid menunggu sampai status paid terlihat (transaksi markOrderPaid sudah commit), maks ~3 detik.
  */
 export function queueOrderWhatsApp(orderId: number, template: "order_created" | "order_paid") {
   const job = (async () => {
     try {
+      if (whatsappQueue.gate) await whatsappQueue.gate;
       let o: OrderMsgRow | null = null;
       for (let i = 0; i < 30; i++) {
         await sleep(i === 0 ? 0 : 100);

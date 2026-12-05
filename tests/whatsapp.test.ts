@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { call, createAdmin, createCustomer, createEventWithCategory, orderBody, sql } from "./helpers";
-import { flushWhatsApp } from "../src/modules/notification/whatsapp.service";
+import { flushWhatsApp, whatsappQueue } from "../src/modules/notification/whatsapp.service";
 import { fonnteProvider, logProvider, whatsapp, type WhatsAppProvider } from "../src/modules/notification/whatsapp.provider";
 
 const original = whatsapp.provider;
@@ -65,10 +65,20 @@ describe("WA otomatis", () => {
   test("order sudah lunas sebelum antrean jalan -> instruksi bayar dilewati", async () => {
     const ev = await createEventWithCategory({ quota: 10 });
     const cust = await createCustomer();
-    const res = await call("POST", "/orders", cust.token, { ...orderBody(ev.eventId, ev.categoryId), wa_consent: "Ya" });
-    await call("POST", `/payments/${res.body.id}/simulate`, cust.token, {});
-    await flushWhatsApp();
-    expect((await logs(res.body.id)).map((l) => l.template)).toEqual(["order_paid"]);
+    // tahan antrean sampai order sudah lunas, supaya urutannya pasti (bukan balapan dengan setTimeout antrean)
+    let release!: () => void;
+    whatsappQueue.gate = new Promise<void>((r) => (release = r));
+    try {
+      const res = await call("POST", "/orders", cust.token, { ...orderBody(ev.eventId, ev.categoryId), wa_consent: "Ya" });
+      expect(res.status).toBe(201);
+      expect((await call("POST", `/payments/${res.body.id}/simulate`, cust.token, {})).status).toBe(200);
+      release();
+      await flushWhatsApp();
+      expect((await logs(res.body.id)).map((l) => l.template)).toEqual(["order_paid"]);
+    } finally {
+      release();
+      whatsappQueue.gate = null;
+    }
   });
 
   test("customer memilih Tidak -> tidak ada WA otomatis", async () => {
