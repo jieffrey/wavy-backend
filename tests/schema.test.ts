@@ -20,7 +20,7 @@ describe("skema v2", () => {
     `;
     expect(rows.every((r) => r.t === null)).toBe(true);
     const files = (await sql<{ file: string }[]>`SELECT file FROM schema_migrations ORDER BY version`).map((m) => m.file);
-    expect(files).toEqual(["001_init.sql", "002_roles_v3.sql", "003_customer_profile.sql", "004_organizer_finance_legal.sql"]);
+    expect(files).toEqual(["001_init.sql", "002_roles_v3.sql", "003_customer_profile.sql", "007_organizer_finance_legal.sql"]);
   });
 
   test("FK komposit: order dengan kategori milik event lain ditolak database", async () => {

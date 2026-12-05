@@ -348,7 +348,7 @@ Env: `MIDTRANS_SERVER_KEY`, `MIDTRANS_CLIENT_KEY`, `MIDTRANS_IS_PRODUCTION=false
 - `expire` / `cancel` / `deny` dari percobaan terakhir → `expired`, kuota lepas.
 - Test: `tests/payment.test.ts` (Midtrans di-mock).
 
-## Rekening & Informasi Legal EO (migration 004)
+## Rekening & Informasi Legal EO (migration 007)
 
 Terapkan dulu: `bun scripts/migrate.ts` (membuat `organizer_bank_accounts`, `organizer_legal`, `organizer_legal_documents`).
 
