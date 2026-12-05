@@ -13,6 +13,7 @@ import paymentRoutes from "./modules/payment/payment.routes";
 import { backstageAccountRoutes, organizerAuthRoutes } from "./modules/backstage/account.routes";
 import backofficeRoutes from "./modules/backoffice/backoffice.routes";
 import uploadRoutes from "./modules/upload/upload.routes";
+import financeRoutes from "./modules/backstage/finance.routes";
 import { backstageStaffRoutes, staffRoutes } from "./modules/staff/staff.routes";
 import { backstageAuth, type AppEnv } from "./middleware/auth.middleware";
 
@@ -50,6 +51,7 @@ backstage.use("*", backstageAuth);
 backstage.route("/", backofficeRoutes);
 backstage.route("/", uploadRoutes);
 backstage.route("/", backstageStaffRoutes);
+backstage.route("/", financeRoutes); // Rekening & Informasi Legal EO
 app.route("/api/v1/backstage", backstage);
 app.route("/api/v1/staff", staffRoutes); // app mobile petugas gate
 app.route("/api/v1/admin", adminRoutes);

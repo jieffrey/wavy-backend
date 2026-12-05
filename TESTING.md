@@ -347,3 +347,20 @@ Env: `MIDTRANS_SERVER_KEY`, `MIDTRANS_CLIENT_KEY`, `MIDTRANS_IS_PRODUCTION=false
 - `settlement` / `capture` (fraud accept) → lunas lewat `markOrderPaid` (sama dengan approve manual admin).
 - `expire` / `cancel` / `deny` dari percobaan terakhir → `expired`, kuota lepas.
 - Test: `tests/payment.test.ts` (Midtrans di-mock).
+
+## Rekening & Informasi Legal EO (migration 004)
+
+Terapkan dulu: `bun scripts/migrate.ts` (membuat `organizer_bank_accounts`, `organizer_legal`, `organizer_legal_documents`).
+
+| Method | Path | Auth | Keterangan |
+|--------|------|------|------------|
+| GET | `/backstage/bank-account` | EO | Rekening pencairan; nomor hanya `account_number_last4`. `null` bila belum ada |
+| PUT | `/backstage/bank-account` | EO | `{bank_name, account_holder, account_number, branch (≤30), city}`; `account_number` boleh `""` saat mengubah |
+| GET | `/backstage/legal` | EO | `{status: unverified\|pending\|verified\|needs_revision, entity_type, fields, documents[]}` |
+| POST | `/backstage/legal` | EO | `multipart/form-data`: `entity_type`, `declaration=true`, field KTP/NPWP/Anggaran Dasar/NIB + `ktp_file`/`npwp_file`/`deed_file`/`nib_file` (PDF/JPG/PNG ≤ 2 MB, dicek dari isi file). Status → `pending`; 409 `LEGAL_LOCKED` saat pending/verified |
+| GET | `/backstage/legal/documents/:kind` | EO | Unduh dokumen sendiri (`attachment`, `no-store`) |
+| GET | `/admin/organizers/:id/legal` | Admin | Data legal EO |
+| GET | `/admin/organizers/:id/legal/documents/:kind` | Admin | Unduh dokumen EO |
+| POST | `/admin/organizers/:id/legal/review` | Admin | `{decision: verified\|needs_revision, note}` (note wajib ≥ 5 karakter untuk perbaikan); hanya dari `pending` |
+
+Dokumen disimpan di database (bytea), bukan di Cloudinary/CDN publik.
