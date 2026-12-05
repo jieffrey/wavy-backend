@@ -21,7 +21,9 @@ export const tierSchema = z.object({
   depth: z.number().min(4).max(40), // tebal cincin (radial)
   base: z.number().min(0).max(60), // tinggi baris pertama
   rise: z.number().min(0.1).max(1.5), // naik per meter radial
-  skip_arc: z.number().min(0).max(180), // busur tanpa kursi di belakang panggung
+  // busur tanpa kursi di sisi panggung; harus cukup lebar supaya tengah section tidak berada di belakang bidang layar
+  // (kalau tidak, tampilan "lihat dari section" hanya menghadap punggung rangka LED)
+  skip_arc: z.number().min(0).max(180),
 });
 
 export const floorBlockSchema = z.object({

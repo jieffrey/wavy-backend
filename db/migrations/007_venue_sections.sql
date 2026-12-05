@@ -31,8 +31,8 @@ INSERT INTO venue_templates (key, name, layout) VALUES ('stadium-outdoor', 'Stad
   "version": 1, "kind": "stadium", "rx": 66, "rz": 44,
   "stage": { "angle": 180, "width": 40, "depth": 14, "screen": { "width": 34, "height": 12 } },
   "tiers": [
-    { "key": "lower", "label": "Tribun Bawah", "prefix": "A", "sections": 20, "rows": 14, "gap": 6, "depth": 16, "base": 2, "rise": 0.45, "skip_arc": 70 },
-    { "key": "upper", "label": "Tribun Atas", "prefix": "B", "sections": 24, "rows": 16, "gap": 3, "depth": 18, "base": 12, "rise": 0.6, "skip_arc": 50 }
+    { "key": "lower", "label": "Tribun Bawah", "prefix": "A", "sections": 20, "rows": 14, "gap": 6, "depth": 16, "base": 2, "rise": 0.45, "skip_arc": 80 },
+    { "key": "upper", "label": "Tribun Atas", "prefix": "B", "sections": 24, "rows": 16, "gap": 3, "depth": 18, "base": 12, "rise": 0.6, "skip_arc": 104 }
   ],
   "floor": [
     { "key": "VIP-1", "label": "VIP Floor Kiri", "x": -40, "z": -10, "w": 14, "d": 18 },
@@ -48,8 +48,8 @@ INSERT INTO venue_templates (key, name, layout) VALUES ('arena-indoor', 'Arena I
   "version": 1, "kind": "arena", "rx": 30, "rz": 20,
   "stage": { "angle": 180, "width": 20, "depth": 8, "screen": { "width": 16, "height": 7 } },
   "tiers": [
-    { "key": "lower", "label": "Tribun Bawah", "prefix": "A", "sections": 14, "rows": 10, "gap": 3, "depth": 10, "base": 1, "rise": 0.55, "skip_arc": 80 },
-    { "key": "upper", "label": "Tribun Atas", "prefix": "B", "sections": 16, "rows": 10, "gap": 2, "depth": 11, "base": 9, "rise": 0.7, "skip_arc": 60 }
+    { "key": "lower", "label": "Tribun Bawah", "prefix": "A", "sections": 14, "rows": 10, "gap": 3, "depth": 10, "base": 1, "rise": 0.55, "skip_arc": 90 },
+    { "key": "upper", "label": "Tribun Atas", "prefix": "B", "sections": 16, "rows": 10, "gap": 2, "depth": 11, "base": 9, "rise": 0.7, "skip_arc": 116 }
   ],
   "floor": [
     { "key": "VIP-1", "label": "VIP Floor Kiri", "x": -16, "z": -6, "w": 8, "d": 11 },
