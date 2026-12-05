@@ -1,6 +1,6 @@
 -- Jalur pelunasan order: Midtrans (webhook / cek status), verifikasi manual EO/admin, atau mode simulasi
 -- (PAYMENT_MODE=simulation, demo tanpa simulator sandbox). Semua lewat markOrderPaid (src/utils/order-payment.ts).
--- File ini tidak diedit setelah di-merge; perubahan = 004_...
+-- File ini tidak diedit setelah di-merge; perubahan = 005_...
 
 ALTER TABLE orders
   ADD COLUMN payment_method text
