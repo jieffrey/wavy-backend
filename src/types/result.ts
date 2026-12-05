@@ -48,7 +48,10 @@ export type ErrorCode =
   | "UPLOAD_NOT_CONFIGURED"
   | "EMAIL_UNAVAILABLE"
   | "WRONG_EVENT"
-  | "TICKET_REVOKED";
+  | "TICKET_REVOKED"
+  | "LEGAL_LOCKED"
+  | "LEGAL_NOT_PENDING"
+  | "INVALID_FILE";
 
 export type Result<T> =
   | { ok: true; data: T }

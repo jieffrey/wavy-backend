@@ -10,6 +10,9 @@ import { respond, validBody, fail } from "../../types/result";
 import { zv } from "../../utils/validate";
 import { organizersService } from "./organizers.service";
 import { adminService } from "./admin.service";
+import { financeService } from "../backstage/finance.service";
+import { isDocKind, sendDocument } from "../backstage/finance.routes";
+import { legalReviewSchema } from "../backstage/finance.schema";
 
 const adminRoutes = new Hono<AppEnv>();
 
@@ -57,6 +60,24 @@ for (const action of ["reject", "suspend"] as const) {
     return respond(c)(await organizersService.decide(c.get("adminId"), id, action, reason));
   });
 }
+
+// Informasi Legal EO: admin membaca, mengunduh dokumen, dan memutuskan Terverifikasi / Perlu Perbaikan
+adminRoutes.get("/organizers/:id/legal", async (c) => {
+  const id = organizerId(c.req.param("id"));
+  return respond(c)(id === null ? fail(404, "organizer not found") : await financeService.legalForAdmin(id));
+});
+adminRoutes.get("/organizers/:id/legal/documents/:kind", async (c) => {
+  const id = organizerId(c.req.param("id"));
+  const kind = c.req.param("kind");
+  if (id === null || !isDocKind(kind)) return respond(c)(fail(404, "document not found"));
+  return sendDocument(c, await financeService.documentForAdmin(id, kind));
+});
+adminRoutes.post("/organizers/:id/legal/review", zv(legalReviewSchema), async (c) => {
+  const id = organizerId(c.req.param("id"));
+  if (id === null) return respond(c)(fail(404, "organizer not found"));
+  const { decision, note } = validBody<z.output<typeof legalReviewSchema>>(c);
+  return respond(c)(await financeService.reviewLegal(c.get("adminId"), id, decision, note));
+});
 
 adminRoutes.get("/users", async (c) => {
   const type = c.req.query("type") ?? "customer";

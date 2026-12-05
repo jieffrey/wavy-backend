@@ -14,13 +14,13 @@ const rejects = async (q: Promise<unknown>, pattern: RegExp) => {
 };
 
 describe("skema v2", () => {
-  test("waiting room & favorit EO tetap tidak ada; schema_migrations mencatat 001, 002, dan 003", async () => {
+  test("waiting room & favorit EO tetap tidak ada; schema_migrations mencatat 001 sampai 004", async () => {
     const rows = await sql<{ t: string | null }[]>`
       SELECT to_regclass(x) AS t FROM unnest(ARRAY['public.favorite_organizers','public.waiting_room','public.waiting_list']) AS x
     `;
     expect(rows.every((r) => r.t === null)).toBe(true);
     const files = (await sql<{ file: string }[]>`SELECT file FROM schema_migrations ORDER BY version`).map((m) => m.file);
-    expect(files).toEqual(["001_init.sql", "002_roles_v3.sql", "003_customer_profile.sql"]);
+    expect(files).toEqual(["001_init.sql", "002_roles_v3.sql", "003_customer_profile.sql", "004_organizer_finance_legal.sql"]);
   });
 
   test("FK komposit: order dengan kategori milik event lain ditolak database", async () => {
