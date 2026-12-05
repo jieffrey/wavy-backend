@@ -104,7 +104,7 @@ const ownerScope = (actor: Actor, organizerId?: number) =>
 const owns = (actor: Actor, organizerId: number) => actor.role === "admin" || actor.organizerId === organizerId;
 const notOwner = () => fail(403, "this resource belongs to another organizer", "NOT_OWNER");
 
-async function eventFor(actor: Actor, id: number, db: Db = sql, lock = false): Promise<Result<EventRow>> {
+export async function eventFor(actor: Actor, id: number, db: Db = sql, lock = false): Promise<Result<EventRow>> {
   if (!Number.isInteger(id)) return fail(404, "event not found");
   const [e] = await db<EventRow[]>`SELECT * FROM events WHERE id = ${id} ${lock ? db`FOR UPDATE` : db``}`;
   if (!e) return fail(404, "event not found");

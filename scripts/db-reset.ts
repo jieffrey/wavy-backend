@@ -10,7 +10,7 @@
 //   2. DROP SCHEMA public CASCADE; CREATE SCHEMA public
 //   3. jalankan semua db/migrations/*.sql
 //   4. kembalikan admin dengan id yang sama, majukan sequence id
-//   5. verifikasi: semua tabel 0 baris kecuali admins, schema_migrations, dan organizers = 1 (Wavy Official)
+//   5. verifikasi: semua tabel 0 baris kecuali admins, schema_migrations, organizers = 1 (Wavy Official), venue_templates = 2
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sql } from "../src/db/client";
@@ -92,8 +92,8 @@ async function main() {
 
   const after = await tableCounts();
   printCounts("\nSetelah reset:", after);
-  // baris bawaan migration: organizers berisi tepat Wavy Official
-  const seeded: Record<string, number> = { organizers: 1 };
+  // baris bawaan migration: organizers berisi tepat Wavy Official; venue_templates = 2 template (007)
+  const seeded: Record<string, number> = { organizers: 1, venue_templates: 2 };
   const dirty = after.filter(
     (c) => !["admins", "schema_migrations"].includes(c.table) && c.rows !== (seeded[c.table] ?? 0)
   );

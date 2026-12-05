@@ -364,3 +364,20 @@ Terapkan dulu: `bun scripts/migrate.ts` (membuat `organizer_bank_accounts`, `org
 | POST | `/admin/organizers/:id/legal/review` | Admin | `{decision: verified\|needs_revision, note}` (note wajib ≥ 5 karakter untuk perbaikan); hanya dari `pending` |
 
 Dokumen disimpan di database (bytea), bukan di Cloudinary/CDN publik.
+
+## Venue 3D & pemilih section (migration 007)
+
+Layout venue disimpan sebagai data di `venue_templates.layout` (bentuk: `src/modules/venue/venue.layout.ts`).
+Migration 007 mengisi 2 template: `stadium-outdoor` (Stadion Outdoor) dan `arena-indoor` (Arena Indoor).
+Section = potongan tribun (A1..An, B1..Bn) atau blok floor (VIP-1, FES-1, ...). Kuota tetap per kategori.
+
+| Method | Path | Auth | Isi |
+|---|---|---|---|
+| GET | `/concerts/:id/venue` | publik | `{ template: {key,name,layout} \| null, sections: [{key, category_id}], categories: [...], sales_status }`; kategori nonaktif tidak dikirim |
+| GET | `/backstage/venue-templates` | backstage | daftar template |
+| GET | `/backstage/events/:id/venue` | backstage (scope EO) | `{ template_key, sections }` |
+| PUT | `/backstage/events/:id/venue` | backstage (scope EO) | body `{ template_key: string \| null, sections: [{key, category_id}] }`, mengganti seluruh mapping |
+
+Aturan (400 `VALIDATION_ERROR`): template harus ada, key section harus ada di template, satu section satu kategori,
+kategori harus milik event yang sama (juga FK komposit di DB), `template_key: null` tanpa section. EO lain: 403 `NOT_OWNER`.
+Seed demo: Garuda Listrik (stadion, semua status section) dan Kopi Pagi Jazz Night (arena, habis).

@@ -4,7 +4,7 @@
 //   bun scripts/seed-demo-v3.ts                      -> dry-run: tampilkan target & isi yang akan dibuat
 //   bun scripts/seed-demo-v3.ts --confirm=<nama-db>  -> tulis (nama harus sama dengan database di DATABASE_URL)
 //
-// Syarat: semua migration sudah jalan (002 skema v3, 003 profil pelanggan) — scripts/db-reset.ts atau scripts/migrate.ts —
+// Syarat: semua migration sudah jalan (002 skema v3, 003 profil pelanggan, ... 007 venue) — scripts/db-reset.ts atau scripts/migrate.ts —
 // dan belum ada data demo.
 // Butuh TICKET_SIGNING_KEY (QR Ed25519) yang SAMA dengan backend, supaya QR hasil seed lolos verifikasi.
 // Kata sandi akun demo dibuat acak tiap run dan hanya dicetak di output (tidak disimpan di repo).
@@ -57,7 +57,13 @@ type EventSeed = {
   categories: CategorySeed[];
   orders?: OrderSeed[];
   staff?: number[]; // indeks staff EO yang ditugaskan
+  // venue 3D (migration 007): template + section -> nama kategori; section lain = belum dipetakan
+  venue3d?: { template: "stadium-outdoor" | "arena-indoor"; sections: [string, string][] };
 };
+
+// section tribun prefix+from..prefix+to -> kategori
+const tierRange = (prefix: string, from: number, to: number, category: string): [string, string][] =>
+  Array.from({ length: to - from + 1 }, (_, i) => [`${prefix}${from + i}`, category]);
 
 const ORGS: Record<Exclude<OrgKey, "official">, { name: string; email: string; status: "active" | "pending"; whatsapp: string; event_types: string; social: string }> = {
   gelombang: {
@@ -134,8 +140,12 @@ const EVENTS: EventSeed[] = [
       { name: "Reguler", price: 350_000, quota: 300, benefits: "Area festival" },
       { name: "VIP", price: 900_000, quota: 40, benefits: "Area depan, merchandise", active: false },
       { name: "Festival Hari-H", price: 400_000, quota: 100, benefits: "Dijual mendekati hari-H", start: at(20, 10), end: at(29, 23) },
+      { name: "Tribun Atas", price: 200_000, quota: 12, benefits: "Tribun atas, pandangan penuh ke panggung" },
     ],
     orders: [
+      { category: "Tribun Atas", quantity: 4, buyer: 0, status: "paid" },
+      { category: "Tribun Atas", quantity: 4, buyer: 1, status: "paid" },
+      { category: "Tribun Atas", quantity: 2, buyer: 2, status: "paid" },
       { category: "Presale", quantity: 2, buyer: 0, status: "paid" },
       { category: "Reguler", quantity: 1, buyer: 1, status: "paid" },
       { category: "Reguler", quantity: 2, buyer: 2, status: "pending_payment" },
@@ -143,6 +153,18 @@ const EVENTS: EventSeed[] = [
       { category: "Reguler", quantity: 1, buyer: 2, status: "cancelled" },
     ],
     staff: [0, 1],
+    // semua status section: tersedia (Reguler), hampir habis (Tribun Atas), periode lewat (Presale),
+    // belum dibuka (Festival Hari-H), nonaktif (VIP -> redup)
+    venue3d: {
+      template: "stadium-outdoor",
+      sections: [
+        ...tierRange("A", 1, 20, "Reguler"),
+        ...tierRange("B", 1, 12, "Tribun Atas"),
+        ...tierRange("B", 13, 24, "Presale"),
+        ["VIP-1", "VIP"], ["VIP-2", "VIP"],
+        ["FES-1", "Festival Hari-H"], ["FES-2", "Festival Hari-H"], ["FES-3", "Festival Hari-H"],
+      ],
+    },
   },
   {
     key: "official-soldout",
@@ -157,6 +179,11 @@ const EVENTS: EventSeed[] = [
     status: "published",
     note: "tiket habis (sold out)",
     categories: [{ name: "Reguler", price: 300_000, quota: 8, benefits: "Kursi bernomor" }],
+    // tiket habis: semua section abu-abu
+    venue3d: {
+      template: "arena-indoor",
+      sections: [...tierRange("A", 1, 14, "Reguler"), ...tierRange("B", 1, 16, "Reguler"), ["VIP-1", "Reguler"], ["VIP-2", "Reguler"], ["FES-1", "Reguler"]],
+    },
     orders: [
       { category: "Reguler", quantity: 4, buyer: 0, status: "paid" },
       { category: "Reguler", quantity: 4, buyer: 1, status: "paid" },
@@ -279,8 +306,8 @@ async function main() {
 
   const [schema] = await sql<{ ok: boolean }[]>`SELECT to_regclass('public.organizers') IS NOT NULL AS ok`;
   if (!schema.ok) throw new Error("skema v3 belum ada; jalankan scripts/db-reset.ts atau scripts/migrate.ts dulu");
-  const [profile] = await sql<{ ok: boolean }[]>`SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '003') AS ok`;
-  if (!profile.ok) throw new Error("kolom profil pelanggan (migration 003) belum ada; jalankan scripts/migrate.ts dulu");
+  const [profile] = await sql<{ ok: boolean }[]>`SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '007') AS ok`;
+  if (!profile.ok) throw new Error("skema belum terbaru (butuh sampai migration 007 venue); jalankan scripts/migrate.ts dulu");
   const existing = await sql<{ email: string }[]>`SELECT email FROM organizers WHERE email IN ${sql(Object.values(ORGS).map((o) => o.email))}`;
   if (existing.length) throw new Error(`data demo sudah ada (EO: ${existing.map((r) => r.email).join(", ")}); tidak ditulis ulang`);
   const kid = publicKeys()[0].kid; // gagal di sini bila TICKET_SIGNING_KEY belum di-set
@@ -388,6 +415,13 @@ async function main() {
           RETURNING id
         `;
         catId.set(c.name, cat.id);
+      }
+      if (e.venue3d) {
+        await tx`UPDATE events SET venue_template = ${e.venue3d.template} WHERE id = ${ev.id}`;
+        for (const [key, category] of e.venue3d.sections) {
+          await tx`INSERT INTO event_venue_sections (event_id, section_key, ticket_category_id)
+                   VALUES (${ev.id}, ${key}, ${catId.get(category)!})`;
+        }
       }
       const assigned = e.org === "senja" ? [] : (e.staff ?? []).map((i) => staffIds[e.org as "official" | "gelombang"][i]);
       for (const sid of assigned) {
