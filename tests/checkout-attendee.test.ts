@@ -140,6 +140,21 @@ describe("penyimpanan order, pemegang, persetujuan", () => {
     expect((await call("GET", "/me/checkout-profile")).status).toBe(401);
   });
 
+  test("checkout-profile & profil (migration 003) memakai kolom yang sama: kosong = gender '', simpan ke profil mengisi /me", async () => {
+    const { eventId, categoryId, customer } = await setup();
+    const empty = await call("GET", "/me/checkout-profile", customer.token);
+    expect(empty.body).toMatchObject({ id_number: "", birth_date: null, gender: "" });
+
+    await post(customer.token, { ...orderBody(eventId, categoryId), save_to_profile: true });
+    const me = await call("GET", "/me", customer.token);
+    expect(me.body).toMatchObject({ name: "Budi Santoso", first_name: "Budi", last_name: "Santoso", birth_date: "2000-05-17", gender: "L" });
+
+    // profil diubah lewat Informasi Personal -> prefill checkout ikut
+    await call("PATCH", "/me", customer.token, { first_name: "Budi", last_name: "Santoso", gender: "P", birth_date: "1999-01-02" });
+    const after = await call("GET", "/me/checkout-profile", customer.token);
+    expect(after.body).toMatchObject({ gender: "P", birth_date: "1999-01-02", id_number: "3201010101010001" });
+  });
+
   test("detail & riwayat order customer menampilkan NIK ter-mask", async () => {
     const { eventId, categoryId, customer } = await setup();
     const created = await post(customer.token, orderBody(eventId, categoryId, 2));
