@@ -28,7 +28,7 @@ async function setup(ticketCount = 2) {
   const orderId = await insertPendingOrder(customer.id, event.id, cat.id, ticketCount, 10);
   await sql.begin(async (tx) => {
     const [order] = await tx<any[]>`SELECT * FROM orders WHERE id = ${orderId} FOR UPDATE`;
-    await markOrderPaid(tx, order);
+    await markOrderPaid(tx, order, { method: "manual" });
   });
   await sql`UPDATE orders SET email = 'rahasia@pemilik.test', id_number = '3201000000000001' WHERE id = ${orderId}`;
   const tickets = await sql<{ id: number; code: string; qr_code: string }[]>`SELECT id, code, qr_code FROM tickets WHERE order_id = ${orderId} ORDER BY id`;

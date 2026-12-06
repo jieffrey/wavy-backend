@@ -16,9 +16,12 @@ import uploadRoutes from "./modules/upload/upload.routes";
 import financeRoutes from "./modules/backstage/finance.routes";
 import { backstageStaffRoutes, staffRoutes } from "./modules/staff/staff.routes";
 import { backstageAuth, type AppEnv } from "./middleware/auth.middleware";
+import { paymentMode } from "./utils/payment-mode";
 
 if (!process.env.TICKET_SIGNING_KEY)
   console.warn("[wavy] TICKET_SIGNING_KEY belum di-set: tiket tidak bisa diterbitkan. Jalankan bun scripts/gen-ticket-key.ts");
+
+console.log(`[wavy] PAYMENT_MODE=${paymentMode()}`);
 
 const app = new Hono();
 
