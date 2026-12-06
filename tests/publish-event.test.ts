@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { call, createAdmin, createCustomer, createEventWithCategory, sql } from "./helpers";
+import { call, createAdmin, createCustomer, createEventWithCategory, orderBody, sql } from "./helpers";
 
 describe("POST /admin/events/:id/publish", () => {
   test("event tanpa kategori tiket -> 400 NO_TICKET_CATEGORY, status tetap draft", async () => {
@@ -53,7 +53,7 @@ describe("POST /admin/events/:id/reopen-sales (tombol Buka lagi)", () => {
     expect((await call("GET", `/concerts/${eventId}`)).body.sales_status).toBe("open");
 
     const customer = await createCustomer();
-    const order = await call("POST", "/orders", customer.token, { event_id: eventId, ticket_category_id: categoryId, quantity: 1 });
+    const order = await call("POST", "/orders", customer.token, orderBody(eventId, categoryId));
     expect(order.status).toBe(201);
   });
 

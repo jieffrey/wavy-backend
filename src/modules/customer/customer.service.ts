@@ -7,6 +7,7 @@ import { midtrans, midtransConfig, MidtransError } from "../payment/midtrans.cli
 import { applyMidtransStatus, isSettled } from "../payment/payment.service";
 import { remainingQuotaSql } from "../../utils/quota";
 import { categoryStatus, salesError, salesStatus, type CategoryWindow, type SalesWindow } from "../../utils/sales-status";
+import { maskNik, PRIVACY_VERSION, TERMS_VERSION, withMaskedNik } from "../../utils/buyer-data";
 
 type CategoryRow = CategoryWindow & { id: number; event_id: number; name: string; price: string; quota: number; sold: number };
 type OrderRow = {
@@ -81,7 +82,17 @@ const splitName = (full: string) => {
   const [first, ...rest] = full.trim().split(/\s+/);
   return { first: first ?? "", last: rest.join(" ") || null };
 };
-type EventSalesRow = SalesWindow & { now: Date; organizer_status: string };
+type EventSalesRow = SalesWindow & { now: Date; organizer_status: string; terms_hash: string };
+type HolderRow = { position: number; full_name: string; id_number: string };
+type CheckoutProfile = {
+  name: string;
+  email: string;
+  phone: string;
+  id_number: string;
+  birth_date: string | null;
+  /** "" = belum diisi (kolom customers.gender NULL) — kontrak API checkout tetap string */
+  gender: string;
+};
 
 // LEFT JOIN: order lama tetap tampil walau event/kategorinya sudah tidak ada
 const orderViewColumns = () => sql`
@@ -100,7 +111,8 @@ export const customerService = {
   async createOrder(customerId: number, input: OrderInput): Promise<Result<OrderRow>> {
     return sql.begin(async (tx): Promise<Result<OrderRow>> => {
       const [event] = await tx<EventSalesRow[]>`
-        SELECT e.status, e.sales_start_at, e.sales_end_at, now() AS now, o.status AS organizer_status
+        SELECT e.status, e.sales_start_at, e.sales_end_at, now() AS now, o.status AS organizer_status,
+               left(md5(e.terms::text), 12) AS terms_hash
         FROM events e JOIN organizers o ON o.id = e.organizer_id
         WHERE e.id = ${input.event_id}
       `;
@@ -139,17 +151,36 @@ export const customerService = {
         return fail(409, `not enough tickets available (remaining ${remaining})`, "QUOTA_EXCEEDED");
 
       const total_price = Number(cat.price) * input.quantity;
-      // gender & wa_consent: kolom NOT NULL DEFAULT '' di DB, jadi kosong = "" (bukan null)
+      // data pemesan sudah divalidasi & dinormalisasi (createOrderSchema): phone = 628xxxxxxxxx, NIK 16 digit
       const [order] = await tx<OrderRow[]>`
         INSERT INTO orders (customer_id, event_id, ticket_category_id, quantity, total_price, status, expires_at, created_at,
                             full_name, email, phone, id_number, birth_date, gender, wa_consent)
         VALUES (${customerId}, ${input.event_id}, ${cat.id}, ${input.quantity}, ${total_price}, 'pending_payment',
                 now() + interval '15 minutes', now(),
-                ${input.full_name ?? ""}, ${input.email ?? ""}, ${input.phone ?? ""}, ${input.id_number ?? ""},
-                ${input.birth_date || null}, ${input.gender ?? ""}, ${input.wa_consent ?? ""})
+                ${input.full_name}, ${input.email}, ${input.phone}, ${input.id_number},
+                ${input.birth_date}, ${input.gender}, ${input.wa_consent})
         RETURNING *
       `;
-      return ok(order);
+      for (const [i, h] of input.holders.entries()) {
+        await tx`INSERT INTO order_holders (order_id, position, full_name, id_number)
+                 VALUES (${order.id}, ${i + 1}, ${h.full_name}, ${h.id_number})`;
+      }
+      // persetujuan checkout sebagai record; WhatsApp hanya bila customer memilih Ya
+      await tx`INSERT INTO order_consents (order_id, customer_id, consent_type, version, event_terms_hash)
+               VALUES (${order.id}, ${customerId}, 'terms', ${TERMS_VERSION}, ${event.terms_hash}),
+                      (${order.id}, ${customerId}, 'data_processing', ${PRIVACY_VERSION}, NULL)`;
+      if (input.wa_consent === "Ya")
+        await tx`INSERT INTO order_consents (order_id, customer_id, consent_type, version)
+                 VALUES (${order.id}, ${customerId}, 'whatsapp', ${PRIVACY_VERSION})`;
+      if (input.save_to_profile) {
+        // nama depan/belakang ikut nama lengkap (aturan yang sama dengan updateProfile & migration 003)
+        const name = input.full_name.slice(0, 80);
+        const { first, last } = splitName(name);
+        await tx`UPDATE customers SET name = ${name}, first_name = ${first}, last_name = ${last}, phone = ${input.phone},
+                                      id_number = ${input.id_number}, birth_date = ${input.birth_date}, gender = ${input.gender}
+                 WHERE id = ${customerId}`;
+      }
+      return ok({ ...withMaskedNik(order), holders: input.holders.map((h, i) => ({ position: i + 1, full_name: h.full_name, id_number: maskNik(h.id_number) })) });
     });
   },
 
@@ -199,31 +230,60 @@ export const customerService = {
     return this.getOrder(customerId, id);
   },
 
-  async getOrder(customerId: number, id: number): Promise<Result<OrderViewRow>> {
+  async getOrder(customerId: number, id: number): Promise<Result<OrderViewRow & { holders: HolderRow[] }>> {
     await expireOrder(sql, id);
     const [order] = await sql<OrderViewRow[]>`
       SELECT ${orderViewColumns()} ${orderViewFrom()}
       WHERE o.id = ${id} AND o.customer_id = ${customerId}
     `;
     if (!order) return fail(404, "order not found");
-    return ok(order);
+    const holders = await sql<HolderRow[]>`
+      SELECT position, full_name, id_number FROM order_holders WHERE order_id = ${id} ORDER BY position
+    `;
+    return ok({ ...withMaskedNik(order), holders: holders.map((h) => ({ ...h, id_number: maskNik(h.id_number) })) });
   },
 
   async history(customerId: number) {
     await expireByCustomer(sql, customerId);
-    return ok(
-      await sql<OrderViewRow[]>`
-        SELECT ${orderViewColumns()} ${orderViewFrom()}
-        WHERE o.customer_id = ${customerId}
-        ORDER BY o.created_at DESC
-      `
-    );
+    const rows = await sql<OrderViewRow[]>`
+      SELECT ${orderViewColumns()} ${orderViewFrom()}
+      WHERE o.customer_id = ${customerId}
+      ORDER BY o.created_at DESC
+    `;
+    return ok(rows.map(withMaskedNik));
   },
 
   async profile(customerId: number): Promise<Result<Profile>> {
     const [c] = await sql<ProfileRow[]>`SELECT ${profileColumns()} FROM customers WHERE id = ${customerId}`;
     if (!c) return fail(404, "customer not found");
     return ok(profileOf(c));
+  },
+
+  // prefill checkout: data tersimpan lewat "simpan ke profil"; email = email login
+  async checkoutProfile(customerId: number): Promise<Result<CheckoutProfile>> {
+    // tanggal lahir & jenis kelamin: profil dulu, lalu pesanan terakhir (sama dengan profileColumns)
+    const [c] = await sql<CheckoutProfile[]>`
+      SELECT COALESCE(name, '') AS name, email, phone, id_number,
+             to_char(
+               COALESCE(
+                 birth_date,
+                 (SELECT o.birth_date FROM orders o
+                  WHERE o.customer_id = customers.id AND o.birth_date BETWEEN DATE '1900-01-01' AND CURRENT_DATE
+                  ORDER BY o.created_at DESC LIMIT 1)
+               ),
+               'YYYY-MM-DD'
+             ) AS birth_date,
+             COALESCE(
+               gender,
+               (SELECT o.gender FROM orders o
+                WHERE o.customer_id = customers.id AND o.gender IN ('L', 'P')
+                ORDER BY o.created_at DESC LIMIT 1),
+               ''
+             ) AS gender
+      FROM customers WHERE id = ${customerId}
+    `;
+    if (!c) return fail(404, "customer not found");
+    return ok(c);
   },
 
   async updateProfile(customerId: number, input: ProfileInput): Promise<Result<Profile>> {

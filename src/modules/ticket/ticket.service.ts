@@ -1,5 +1,6 @@
 import { sql } from "../../db/client";
 import { ok, fail, type Result } from "../../types/result";
+import { maskNik } from "../../utils/buyer-data";
 
 // QR tiket = token Ed25519 (utils/ticket-signing.ts); app staff memverifikasinya offline
 // dengan public key dari GET /tickets/public-key.
@@ -11,6 +12,8 @@ type TicketRow = {
   code: string;
   qr_code: string;
   is_scanned: boolean;
+  holder_name: string;
+  holder_id_number: string; // ter-mask
   event_id: number;
   title: string;
   date: Date;
@@ -20,22 +23,23 @@ type TicketRow = {
 };
 
 const walletSelect = sql`
-  SELECT t.id, t.order_id, t.owner_id, t.code, t.qr_code, t.is_scanned,
+  SELECT t.id, t.order_id, t.owner_id, t.code, t.qr_code, t.is_scanned, t.holder_name, t.holder_id_number,
          e.id AS event_id, e.title, e.date, e.venue, e.category, e.poster_url
   FROM tickets t
   JOIN orders o ON o.id = t.order_id
   JOIN events e ON e.id = o.event_id
 `;
 
+const masked = (t: TicketRow): TicketRow => ({ ...t, holder_id_number: maskNik(t.holder_id_number) });
+
 export const ticketService = {
   async list(customerId: number) {
-    return ok(
-      await sql<TicketRow[]>`
-        ${walletSelect}
-        WHERE t.owner_id = ${customerId}
-        ORDER BY e.date ASC
-      `
-    );
+    const rows = await sql<TicketRow[]>`
+      ${walletSelect}
+      WHERE t.owner_id = ${customerId}
+      ORDER BY e.date ASC, t.id ASC
+    `;
+    return ok(rows.map(masked));
   },
 
   async get(customerId: number, id: number): Promise<Result<TicketRow>> {
@@ -44,7 +48,7 @@ export const ticketService = {
       WHERE t.id = ${id} AND t.owner_id = ${customerId}
     `;
     if (!ticket) return fail(404, "ticket not found");
-    return ok(ticket);
+    return ok(masked(ticket));
   },
 
   async transfer(customerId: number, id: number, toEmail: string): Promise<Result<{ message: string }>> {
@@ -54,7 +58,9 @@ export const ticketService = {
     `;
     if (!ticket) return fail(404, "ticket not found");
     if (ticket.is_scanned) return fail(400, "ticket already scanned, cannot transfer");
-    const [target] = await sql<{ id: number }[]>`SELECT id FROM customers WHERE email = ${toEmail}`;
+    const [target] = await sql<{ id: number; holder: string }[]>`
+      SELECT id, left(COALESCE(NULLIF(btrim(name), ''), email), 100) AS holder FROM customers WHERE email = ${toEmail}
+    `;
     if (!target) return fail(404, "customer not found");
     if (target.id === customerId) return fail(400, "cannot transfer to yourself");
     const [event] = await sql<{ date: Date }[]>`
@@ -62,7 +68,8 @@ export const ticketService = {
       WHERE t.id = ${id}
     `;
     if (new Date() > new Date(event.date)) return fail(400, "event already ended");
-    await sql`UPDATE tickets SET owner_id = ${target.id} WHERE id = ${id}`;
+    // pemegang baru = penerima; NIK pemegang lama tidak ikut pindah
+    await sql`UPDATE tickets SET owner_id = ${target.id}, holder_name = ${target.holder}, holder_id_number = '' WHERE id = ${id}`;
     return ok({ message: "ticket transferred" });
   },
 };
