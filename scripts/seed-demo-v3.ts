@@ -13,6 +13,7 @@ import bcrypt from "bcryptjs";
 import { randomBytes } from "node:crypto";
 import { sql } from "../src/db/client";
 import { newTicketCode, publicKeys, signQr } from "../src/utils/ticket-signing";
+import { resyncEventSeats } from "../src/modules/venue/seat.service";
 
 const DAY = 86_400_000;
 // tanggal relatif hari ini, jam WIB
@@ -32,6 +33,8 @@ type CategorySeed = {
   start?: Date | null;
   end?: Date | null;
   active?: boolean;
+  /** "seat" = pilih kursi bernomor (migration 009); kuota disetel = jumlah kursi section yang dipetakan */
+  mode?: "seat";
 };
 type OrderSeed = {
   category: string;
@@ -40,6 +43,7 @@ type OrderSeed = {
   status: "paid" | "pending_payment" | "expired" | "cancelled";
   scanned?: number; // jumlah tiket yang sudah discan staff
   conflict?: boolean; // scan ganda dari perangkat lain (tercatat di scan_conflicts)
+  seats?: [string, number, number][]; // kategori seat: [section, baris, kursi] per tiket
 };
 type EventSeed = {
   key: string;
@@ -141,6 +145,7 @@ const EVENTS: EventSeed[] = [
       { name: "VIP", price: 900_000, quota: 40, benefits: "Area depan, merchandise", active: false },
       { name: "Festival Hari-H", price: 400_000, quota: 100, benefits: "Dijual mendekati hari-H", start: at(20, 10), end: at(29, 23) },
       { name: "Tribun Atas", price: 200_000, quota: 12, benefits: "Tribun atas, pandangan penuh ke panggung" },
+      { name: "Kursi Tengah", price: 600_000, quota: 1, benefits: "Kursi bernomor di tribun bawah tengah, hadap panggung", mode: "seat" },
     ],
     orders: [
       { category: "Tribun Atas", quantity: 4, buyer: 0, status: "paid" },
@@ -151,6 +156,10 @@ const EVENTS: EventSeed[] = [
       { category: "Reguler", quantity: 2, buyer: 2, status: "pending_payment" },
       { category: "Reguler", quantity: 1, buyer: 1, status: "expired" },
       { category: "Reguler", quantity: 1, buyer: 2, status: "cancelled" },
+      // kursi bernomor: terjual (2 order) dan sedang ditahan order pending
+      { category: "Kursi Tengah", quantity: 4, buyer: 0, status: "paid", seats: [["A10", 1, 10], ["A10", 1, 11], ["A10", 1, 12], ["A10", 1, 13]] },
+      { category: "Kursi Tengah", quantity: 2, buyer: 1, status: "paid", seats: [["A11", 3, 8], ["A11", 3, 9]] },
+      { category: "Kursi Tengah", quantity: 2, buyer: 2, status: "pending_payment", seats: [["A10", 2, 11], ["A10", 2, 12]] },
     ],
     staff: [0, 1],
     // semua status section: tersedia (Reguler), hampir habis (Tribun Atas), periode lewat (Presale),
@@ -158,7 +167,9 @@ const EVENTS: EventSeed[] = [
     venue3d: {
       template: "stadium-outdoor",
       sections: [
-        ...tierRange("A", 1, 20, "Reguler"),
+        ...tierRange("A", 1, 8, "Reguler"),
+        ...tierRange("A", 9, 12, "Kursi Tengah"),
+        ...tierRange("A", 13, 20, "Reguler"),
         ...tierRange("B", 1, 12, "Tribun Atas"),
         ...tierRange("B", 13, 24, "Presale"),
         ["VIP-1", "VIP"], ["VIP-2", "VIP"],
@@ -410,8 +421,9 @@ async function main() {
       const catId = new Map<string, number>();
       for (const c of e.categories) {
         const [cat] = await tx<{ id: number }[]>`
-          INSERT INTO ticket_categories (event_id, name, price, quota, benefits, sales_start_at, sales_end_at, is_active)
-          VALUES (${ev.id}, ${c.name}, ${c.price}, ${c.quota}, ${c.benefits}, ${c.start ?? null}, ${c.end ?? null}, ${c.active ?? true})
+          INSERT INTO ticket_categories (event_id, name, price, quota, benefits, sales_start_at, sales_end_at, is_active, selection_mode)
+          VALUES (${ev.id}, ${c.name}, ${c.price}, ${c.quota}, ${c.benefits}, ${c.start ?? null}, ${c.end ?? null}, ${c.active ?? true},
+                  ${c.mode ?? "section"})
           RETURNING id
         `;
         catId.set(c.name, cat.id);
@@ -422,7 +434,17 @@ async function main() {
           await tx`INSERT INTO event_venue_sections (event_id, section_key, ticket_category_id)
                    VALUES (${ev.id}, ${key}, ${catId.get(category)!})`;
         }
+        // kursi untuk kategori seat dibuat dari layout template (sama dengan PUT venue di backstage)
+        const seats = await resyncEventSeats(tx, ev.id);
+        if (!seats.ok) throw new Error(seats.error);
       }
+      const seatId = async (section: string, row: number, seat: number) => {
+        const [s] = await tx<{ id: number }[]>`
+          SELECT id FROM event_seats WHERE event_id = ${ev.id} AND section_key = ${section} AND row_no = ${row} AND seat_no = ${seat}
+        `;
+        if (!s) throw new Error(`kursi ${section}/${row}/${seat} tidak ada`);
+        return s.id;
+      };
       const assigned = e.org === "senja" ? [] : (e.staff ?? []).map((i) => staffIds[e.org as "official" | "gelombang"][i]);
       for (const sid of assigned) {
         await tx`
@@ -450,10 +472,18 @@ async function main() {
                   ${buyer.name}, ${buyer.email}, 'Tidak', ${buyer.wa}, ${buyer.nik}, ${buyer.birth}, ${buyer.gender})
           RETURNING id
         `;
+        const orderSeats = await Promise.all((o.seats ?? []).map(([sec, row, seat]) => seatId(sec, row, seat)));
         for (let t = 0; t < o.quantity; t++) {
           const h = holderOf(buyer, t);
-          await tx`INSERT INTO order_holders (order_id, position, full_name, id_number) VALUES (${order.id}, ${t + 1}, ${h.name}, ${h.nik})`;
+          await tx`INSERT INTO order_holders (order_id, position, full_name, id_number, seat_id)
+                   VALUES (${order.id}, ${t + 1}, ${h.name}, ${h.nik}, ${orderSeats[t] ?? null})`;
         }
+        if (orderSeats.length && o.status === "pending_payment")
+          await tx`INSERT INTO seat_holds (seat_id, event_id, customer_id, order_id, expires_at)
+                   SELECT unnest(${orderSeats}::bigint[]), ${ev.id}, ${customerIds[o.buyer]}, ${order.id}, expires_at
+                   FROM orders WHERE id = ${order.id}`;
+        if (orderSeats.length && o.status === "paid")
+          await tx`UPDATE event_seats SET status = 'sold', order_id = ${order.id} WHERE id IN ${tx(orderSeats)}`;
         await tx`INSERT INTO order_consents (order_id, customer_id, consent_type, version)
                  VALUES (${order.id}, ${customerIds[o.buyer]}, 'terms', '2026-11-28'),
                         (${order.id}, ${customerIds[o.buyer]}, 'data_processing', '2026-11-28')`;
@@ -466,9 +496,10 @@ async function main() {
           const scannedAt = isScanned ? new Date(Math.min(e.date.getTime(), Date.now()) - (30 - t) * 60_000) : null;
           const [ticket] = await tx<{ id: number }[]>`
             INSERT INTO tickets (order_id, owner_id, code, qr_code, is_scanned, scanned_at, scanned_by_staff, scanned_device,
-                                 holder_name, holder_id_number)
+                                 holder_name, holder_id_number, seat_id)
             VALUES (${order.id}, ${customerIds[o.buyer]}, ${code}, ${signQr(code, ev.id)}, ${isScanned}, ${scannedAt},
-                    ${isScanned ? staffId : null}, ${isScanned ? "demo-hp-1" : ""}, ${holderOf(buyer, t).name}, ${holderOf(buyer, t).nik})
+                    ${isScanned ? staffId : null}, ${isScanned ? "demo-hp-1" : ""}, ${holderOf(buyer, t).name}, ${holderOf(buyer, t).nik},
+                    ${orderSeats[t] ?? null})
             RETURNING id
           `;
           // scan ganda: perangkat petugas kedua memindai tiket yang sama 2 menit kemudian
