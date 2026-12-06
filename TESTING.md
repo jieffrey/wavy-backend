@@ -346,14 +346,22 @@ Env: `MIDTRANS_SERVER_KEY`, `MIDTRANS_CLIENT_KEY`, `MIDTRANS_IS_PRODUCTION=false
 - `order_id` Midtrans = `WAVY-<id order>-<acak>`, unik per percobaan; yang terakhir disimpan di `orders.payment_ref`.
 - `settlement` / `capture` (fraud accept) → lunas lewat `markOrderPaid` (sama dengan approve manual admin).
 - `expire` / `cancel` / `deny` dari percobaan terakhir → `expired`, kuota lepas.
-- Pembayaran yang masuk **setelah** order tidak pending lagi (migration 010, juga lewat `payment-status` untuk order expired):
+- Pembayaran yang masuk **setelah** order tidak pending lagi (juga lewat `payment-status` untuk order expired):
   - order `expired` dan kuota kategori (serta kursinya, untuk kategori seat) masih tersedia → order diambil ulang dan lunas
     lewat `markOrderPaid` (outcome `paid`);
-  - selain itu (kuota habis, kursi sudah diambil, order `cancelled`/`rejected`) → status order tidak berubah, ditandai
-    **perlu refund** (`refund_required_at`, `refund_reason` = `quota`/`seats`/`cancelled`/`rejected`, outcome `refund_required`),
-    customer dapat notifikasi, dan order tampil di `GET /backstage/dashboard` → `refunds_required` (admin semua, EO miliknya).
-  - Setelah dana dikembalikan di luar sistem: `POST /backstage/orders/:id/refund-handled` body `{ note }` (wajib, maks 500).
-    Kedua kali / order yang tidak perlu refund → 409 `REFUND_NOT_REQUIRED`.
+  - selain itu (kuota habis, kursi sudah diambil, order `cancelled`/`rejected`) → status order tidak berubah, pembayaran
+    dicatat **perlu refund** (outcome `refund_required`).
+- **Pembayaran ganda**: order sudah `paid` lalu settlement Midtrans untuk `order_id` lain (dua percobaan Snap, atau sudah
+  lunas lewat approve manual / simulasi) → tiket & order tetap, pembayaran itu dicatat perlu refund dengan alasan `duplicate`.
+- Catatan refund ada di tabel `payment_refunds` (migration 011), satu baris per pembayaran Midtrans: `reason`
+  (`quota`/`seats`/`cancelled`/`rejected`/`duplicate`), `payment_ref` (UNIQUE → notifikasi berulang tidak membuat flag
+  dobel), `transaction_id`, `amount`. Customer dapat satu notifikasi per pembayaran.
+  - `GET /backstage/dashboard` → `refunds_required` (admin semua, EO miliknya; `id` = id refund, `order_id`).
+  - Setelah dana dikembalikan di luar sistem: `POST /backstage/refunds/:id/handled`
+    body `{ internal_note, customer_message? }` — `internal_note` wajib (maks 500, hanya admin/EO),
+    `customer_message` opsional (maks 500, tampil ke customer). Kedua kali → 409 `REFUND_NOT_REQUIRED`.
+  - Customer: `GET /orders/:id` dan `/orders/history` membawa `refunds: [{ id, reason, amount, created_at, handled_at,
+    customer_message }]`. `internal_note` tidak pernah dikirim ke API customer.
 - Test: `tests/payment.test.ts`, `tests/late-payment.test.ts` (Midtrans di-mock).
 
 ## Rekening & Informasi Legal EO (migration 007)
