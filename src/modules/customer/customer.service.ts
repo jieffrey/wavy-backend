@@ -51,7 +51,7 @@ type OrderViewRow = OrderRow & {
 /** Yang boleh dilihat customer dari payment_refunds (tanpa internal_note). */
 export type CustomerRefund = {
   id: number;
-  reason: "quota" | "seats" | "cancelled" | "rejected" | "duplicate";
+  reason: "quota" | "seats" | "cancelled" | "rejected" | "duplicate" | "after_refund";
   amount: number;
   created_at: string;
   handled_at: string | null;

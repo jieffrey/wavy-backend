@@ -351,10 +351,16 @@ Env: `MIDTRANS_SERVER_KEY`, `MIDTRANS_CLIENT_KEY`, `MIDTRANS_IS_PRODUCTION=false
     lewat `markOrderPaid` (outcome `paid`);
   - selain itu (kuota habis, kursi sudah diambil, order `cancelled`/`rejected`) → status order tidak berubah, pembayaran
     dicatat **perlu refund** (outcome `refund_required`).
+- Aturan umum: setiap settlement Midtrans berakhir di (a) tiket order itu terbit lewat `markOrderPaid`, atau (b) baris
+  `payment_refunds`. Selain kasus di bawah:
+  - order **`refunded`** lalu settlement baru → alasan `after_refund` (migration 012). Notifikasi ulang untuk pembayaran yang
+    dulu melunasi order itu tidak di-flag (sudah tercakup refund order).
+  - order **`pending_payment`** kategori seat yang hold-nya habis dan kursinya sudah diambil pembeli lain → order `expired`
+    + alasan `seats` (sebelumnya `markOrderPaid` melempar dan webhook gagal 500 tanpa jejak).
 - **Pembayaran ganda**: order sudah `paid` lalu settlement Midtrans untuk `order_id` lain (dua percobaan Snap, atau sudah
   lunas lewat approve manual / simulasi) → tiket & order tetap, pembayaran itu dicatat perlu refund dengan alasan `duplicate`.
 - Catatan refund ada di tabel `payment_refunds` (migration 011), satu baris per pembayaran Midtrans: `reason`
-  (`quota`/`seats`/`cancelled`/`rejected`/`duplicate`), `payment_ref` (UNIQUE → notifikasi berulang tidak membuat flag
+  (`quota`/`seats`/`cancelled`/`rejected`/`duplicate`/`after_refund`), `payment_ref` (UNIQUE → notifikasi berulang tidak membuat flag
   dobel), `transaction_id`, `amount`. Customer dapat satu notifikasi per pembayaran.
   - `GET /backstage/dashboard` → `refunds_required` (admin semua, EO miliknya; `id` = id refund, `order_id`).
   - Setelah dana dikembalikan di luar sistem: `POST /backstage/refunds/:id/handled`

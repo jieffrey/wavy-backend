@@ -25,7 +25,7 @@ type OrderRow = {
 };
 
 export type PaymentOutcome = "paid" | "expired" | "pending" | "ignored" | "refund_required";
-export type RefundReason = "quota" | "seats" | "cancelled" | "rejected" | "duplicate";
+export type RefundReason = "quota" | "seats" | "cancelled" | "rejected" | "duplicate" | "after_refund";
 
 // order_id Midtrans: unik per percobaan bayar, id order Wavy bisa dibaca balik
 export const paymentRef = (orderId: number) =>
@@ -43,6 +43,10 @@ export const isSettled = (st: MidtransStatus) =>
 
 // Terapkan status transaksi Midtrans ke order. Idempoten: order yang sudah tidak
 // pending_payment tidak diubah lagi, jadi notifikasi ganda / cek status berulang aman.
+// Aturan umum: setiap pembayaran Midtrans yang masuk (settlement / capture accept) harus berakhir di salah satu:
+//   (a) menerbitkan tiket order itu (markOrderPaid), atau
+//   (b) tercatat "perlu refund" di payment_refunds (satu baris per order_id Midtrans).
+// Tidak ada cabang yang mengabaikan uang masuk.
 export async function applyMidtransStatus(st: MidtransStatus): Promise<PaymentOutcome> {
   const orderId = orderIdFromRef(st.order_id);
   if (!orderId) return "ignored";
@@ -67,6 +71,14 @@ export async function applyMidtransStatus(st: MidtransStatus): Promise<PaymentOu
     if (order.status !== "pending_payment") return order.status === "expired" ? "expired" : "ignored";
 
     if (isSettled(st)) {
+      // kategori seat: hold sudah habis dan kursinya keburu diambil pembeli lain -> tiket tidak bisa diterbitkan.
+      // Order dihentikan (expired) dan uangnya dicatat perlu refund; tanpa ini markOrderPaid melempar dan
+      // webhook gagal terus tanpa jejak.
+      if (!(await seatsReclaimable(tx, order.id))) {
+        await tx`UPDATE orders SET status = 'expired' WHERE id = ${orderId}`;
+        await tx`DELETE FROM seat_holds WHERE order_id = ${orderId}`;
+        return flagRefund(tx, { ...order, status: "expired" }, st, "seats");
+      }
       // lunas lewat fungsi yang sama dengan approve manual EO
       await markOrderPaid(tx, order, { method: "midtrans", ref: st.order_id, type: st.payment_type ?? null });
       return "paid";
@@ -84,7 +96,7 @@ export async function applyMidtransStatus(st: MidtransStatus): Promise<PaymentOu
 }
 
 /**
- * Pelunasan Midtrans untuk order yang sudah expired / batal / ditolak (webhook terlambat, atau customer membayar di
+ * Pelunasan Midtrans untuk order yang sudah expired / batal / ditolak / di-refund (webhook terlambat, atau customer membayar di
  * Snap yang masih terbuka). Order dikunci pemanggil (FOR UPDATE).
  *   - expired + kuota kategori masih cukup + (kategori seat) kursinya belum diambil orang lain:
  *     order dihidupkan lagi sebentar lalu dilunasi lewat markOrderPaid (tiket, kursi sold, notifikasi seperti biasa)
@@ -95,21 +107,22 @@ async function lateSettlement(tx: TransactionSql<any>, order: OrderRow, st: Midt
   const [flagged] = await tx`SELECT 1 FROM payment_refunds WHERE payment_ref = ${st.order_id}`;
   if (flagged) return "refund_required";
 
-  let reason: RefundReason | null = order.status === "cancelled" ? "cancelled" : order.status === "rejected" ? "rejected" : null;
   if (order.status === "expired") {
     // urutan lock sama dengan reserveOrder: kategori lalu kursi
     const [cat] = await tx<{ remaining: number }[]>`
       SELECT ${remainingQuotaSql(tx)} AS remaining FROM ticket_categories tc WHERE tc.id = ${order.ticket_category_id} FOR UPDATE
     `;
-    if (!cat || cat.remaining < order.quantity) reason = "quota";
-    else if (!(await seatsReclaimable(tx, order.id))) reason = "seats";
-    else {
-      await tx`UPDATE orders SET status = 'pending_payment', expires_at = now() + interval '1 minute' WHERE id = ${order.id}`;
-      await markOrderPaid(tx, order, { method: "midtrans", ref: st.order_id, type: st.payment_type ?? null });
-      return "paid";
-    }
+    if (!cat || cat.remaining < order.quantity) return flagRefund(tx, order, st, "quota");
+    if (!(await seatsReclaimable(tx, order.id))) return flagRefund(tx, order, st, "seats");
+    await tx`UPDATE orders SET status = 'pending_payment', expires_at = now() + interval '1 minute' WHERE id = ${order.id}`;
+    await markOrderPaid(tx, order, { method: "midtrans", ref: st.order_id, type: st.payment_type ?? null });
+    return "paid";
   }
-  if (!reason) return "ignored"; // status lain (refunded) tidak pernah menerima pembayaran baru
+  // order di-refund EO: notifikasi ulang untuk pembayaran yang dulu melunasinya sudah tercakup refund order itu
+  if (order.status === "refunded" && order.payment_method === "midtrans" && order.payment_ref === st.order_id) return "ignored";
+  // cancelled / rejected / refunded, dan status lain yang mungkin ditambah kelak: tidak ada tiket sah -> refund
+  const reason: RefundReason =
+    order.status === "cancelled" ? "cancelled" : order.status === "rejected" ? "rejected" : "after_refund";
   return flagRefund(tx, order, st, reason);
 }
 
@@ -118,6 +131,7 @@ const REFUND_NOTICE: Record<RefundReason, (orderId: number, ref: string) => stri
   seats: (id) => `Pembayaran pesanan #${id} masuk setelah pesanan tidak berlaku lagi dan kursinya sudah diambil pembeli lain.`,
   cancelled: (id) => `Pembayaran pesanan #${id} masuk setelah pesanan dibatalkan.`,
   rejected: (id) => `Pembayaran pesanan #${id} masuk setelah pesanan ditolak.`,
+  after_refund: (id) => `Pembayaran pesanan #${id} masuk setelah pesanan di-refund dan tiketnya dibatalkan.`,
   duplicate: (id, ref) => `Pesanan #${id} sudah lunas; pembayaran kedua (${ref}) tidak menerbitkan tiket tambahan.`,
 };
 

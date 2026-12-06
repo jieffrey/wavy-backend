@@ -330,3 +330,126 @@ describe("dashboard: perlu refund", () => {
     expect(after.raw).not.toContain("internal_note");
   });
 });
+
+describe("aturan umum: setiap uang masuk berakhir di tiket sah atau perlu refund", () => {
+  const admin = async () => signBackstage("admin", (await createAdmin()).id);
+  /** order lunas lewat Midtrans (ref pertama) lalu di-refund EO/admin -> status refunded, tiket dihapus */
+  async function refundedOrder() {
+    const ev = await createEventWithCategory({ quota: 5 });
+    const c = await createCustomer();
+    const id = await insertPendingOrder(c.id, ev.eventId, ev.categoryId, 1, 15);
+    const paidRef = await setRef(id);
+    expect((await notify(paidRef)).body.outcome).toBe("paid");
+    expect((await call("POST", `/backstage/orders/${id}/refund`, await admin())).status).toBe(200);
+    expect(await orderStatus(id)).toBe("refunded");
+    return { ev, c, id, paidRef };
+  }
+
+  test("order sudah di-refund lalu settlement baru -> perlu refund 'after_refund'; berulang tidak dobel", async () => {
+    const { ev, c, id } = await refundedOrder();
+    const before = await notificationCount(c.id);
+    const late = refOf(id); // Snap lain yang masih terbuka ikut dibayar
+    for (let i = 0; i < 3; i++) expect((await notify(late)).body.outcome).toBe("refund_required");
+    const burst = await Promise.all([notify(late), notify(late)]);
+    expect(burst.map((r) => r.body.outcome)).toEqual(["refund_required", "refund_required"]);
+    expect(await refundsOf(id)).toEqual([
+      { reason: "after_refund", payment_ref: late, transaction_id: `tx-${late}`, amount: 200000, handled_at: null },
+    ]);
+    expect(await notificationCount(c.id)).toBe(before + 1);
+    expect(await orderStatus(id)).toBe("refunded");
+    expect(await tickets(id)).toBe(0);
+    expect(await soldOf(ev.categoryId)).toBe(0);
+    // tampil di dashboard dengan alasan terpisah
+    const dash = await call("GET", "/backstage/dashboard", await admin());
+    expect(dash.body.refunds_required.find((r: { payment_ref: string }) => r.payment_ref === late)).toMatchObject({ reason: "after_refund", status: "refunded" });
+  });
+
+  test("notifikasi ulang untuk pembayaran yang dulu melunasi order yang kini di-refund -> tidak di-flag", async () => {
+    const { id, paidRef } = await refundedOrder();
+    for (let i = 0; i < 2; i++) expect((await notify(paidRef)).body.outcome).toBe("ignored");
+    expect(await refundsOf(id)).toEqual([]);
+  });
+
+  test("order lunas lewat approve manual lalu di-refund, Snap lamanya settle -> after_refund", async () => {
+    const ev = await createEventWithCategory({ quota: 5 });
+    const c = await createCustomer();
+    const id = await insertPendingOrder(c.id, ev.eventId, ev.categoryId, 1, 15);
+    const snapRef = await setRef(id);
+    const token = await admin();
+    expect((await call("POST", `/backstage/orders/${id}/verify`, token, { approve: true })).status).toBe(200);
+    expect((await call("POST", `/backstage/orders/${id}/refund`, token)).status).toBe(200);
+    expect((await notify(snapRef)).body.outcome).toBe("refund_required");
+    expect((await refundsOf(id)).map((r) => r.reason)).toEqual(["after_refund"]);
+  });
+
+  test("order pending kategori seat: hold habis & kursi diambil orang lain -> expired + perlu refund 'seats' (bukan 500)", async () => {
+    const ev = await createEventWithCategory({ quota: 50 });
+    const [cat] = await sql<{ id: number }[]>`
+      INSERT INTO ticket_categories (event_id, name, price, quota, selection_mode)
+      VALUES (${ev.eventId}, 'Kursi', 100000, 1, 'seat') RETURNING id
+    `;
+    const seatCat = Number(cat.id);
+    expect((await call("PUT", `/backstage/events/${ev.eventId}/venue`, await admin(), {
+      template_key: "stadium-outdoor", sections: [{ key: "A1", category_id: seatCat }],
+    })).status).toBe(200);
+    const c = await createCustomer();
+    const seat = { section: "A1", row: 1, seat: 1 };
+    expect((await call("POST", `/concerts/${ev.eventId}/seats/hold`, c.token, { seats: [seat] })).status).toBe(200);
+    const order = await call("POST", "/orders", c.token, { ...orderBody(Number(ev.eventId), seatCat, 1), seats: [seat] });
+    expect(order.status).toBe(201);
+    const id = Number(order.body.id);
+    // order masih pending, tapi hold kursinya sudah habis dan pembeli lain menahan kursi itu
+    await sql`UPDATE seat_holds SET expires_at = now() - interval '1 second' WHERE order_id = ${id}`;
+    const other = await createCustomer();
+    expect((await call("POST", `/concerts/${ev.eventId}/seats/hold`, other.token, { seats: [seat] })).status).toBe(200);
+    const ref = await setRef(id);
+
+    const res = await notify(ref);
+    expect(res.status).toBe(200);
+    expect(res.body.outcome).toBe("refund_required");
+    expect(await orderStatus(id)).toBe("expired");
+    expect(await tickets(id)).toBe(0);
+    expect((await refundsOf(id)).map((r) => r.reason)).toEqual(["seats"]);
+    // kursi tetap ditahan pembeli lain
+    const [h] = await sql<{ customer_id: number }[]>`
+      SELECT h.customer_id FROM seat_holds h JOIN event_seats s ON s.id = h.seat_id
+      WHERE s.event_id = ${ev.eventId} AND s.section_key = 'A1' AND s.row_no = 1 AND s.seat_no = 1
+    `;
+    expect(Number(h.customer_id)).toBe(Number(other.id));
+    // berulang: tetap satu flag
+    for (let i = 0; i < 2; i++) expect((await notify(ref)).body.outcome).toBe("refund_required");
+    expect(await refundsOf(id)).toHaveLength(1);
+  });
+
+  test("semua status order: settlement baru -> tiket order itu terbit dengan ref tsb ATAU tercatat perlu refund", async () => {
+    const ev = await createEventWithCategory({ quota: 1 });
+    const statuses = ["pending_payment", "paid", "expired", "cancelled", "rejected", "refunded"] as const;
+    // kuota 1 dipakai order lain supaya order expired tidak bisa diambil ulang
+    await insertPendingOrder((await createCustomer()).id, ev.eventId, ev.categoryId, 1, 15);
+    const results: Record<string, string> = {};
+    for (const status of statuses) {
+      const c = await createCustomer();
+      const big = await createEventWithCategory({ quota: 5 });
+      const useEv = status === "expired" ? ev : big;
+      const id = await insertPendingOrder(c.id, useEv.eventId, useEv.categoryId, 1, status === "expired" ? -1 : 15);
+      if (status !== "pending_payment" && status !== "expired") {
+        await sql`UPDATE orders SET status = ${status}, payment_method = ${status === "paid" || status === "refunded" ? "manual" : null},
+                  paid_at = ${status === "paid" || status === "refunded" ? new Date() : null} WHERE id = ${id}`;
+      }
+      const ref = refOf(id);
+      results[status] = (await notify(ref)).body.outcome;
+      const [o] = await sql<{ status: string; payment_ref: string | null }[]>`SELECT status, payment_ref FROM orders WHERE id = ${id}`;
+      const issued = o.status === "paid" && o.payment_ref === ref && (await tickets(id)) === 1;
+      const flagged = (await refundsOf(id)).some((r) => r.payment_ref === ref);
+      expect({ status, ok: issued !== flagged }).toEqual({ status, ok: true });
+    }
+    expect(results).toEqual({
+      pending_payment: "paid",
+      paid: "refund_required",
+      expired: "refund_required",
+      cancelled: "refund_required",
+      rejected: "refund_required",
+      refunded: "refund_required",
+    });
+  });
+});
