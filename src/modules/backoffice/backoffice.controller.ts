@@ -9,6 +9,7 @@ import type {
   categoryActiveSchema,
   artistSchema,
   verifySchema,
+  refundHandledSchema,
   scanSchema,
   imageSchema,
   imageOrderSchema,
@@ -132,6 +133,10 @@ export const backofficeController = {
     return respond(c)(await backofficeService.verifyOrder(actor(c), id(c), approve));
   },
   refundOrder: async (c: C) => respond(c)(await backofficeService.refundOrder(actor(c), id(c))),
+  refundHandled: async (c: C) => {
+    const { note } = validBody<z.output<typeof refundHandledSchema>>(c);
+    return respond(c)(await backofficeService.refundHandled(actor(c), id(c), note));
+  },
 
   scanValidate: async (c: C) => respond(c)(await backofficeService.scanValidate(actor(c), validBody<z.output<typeof scanSchema>>(c))),
 };

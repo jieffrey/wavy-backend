@@ -329,6 +329,33 @@ export async function seatHoldValid(tx: Tx, orderId: number): Promise<Result<nul
 }
 
 /**
+ * Pembayaran terlambat (order expired): kursi order masih bisa diambil ulang bila belum terjual ke order lain dan
+ * tidak sedang ditahan pihak lain. Kategori per section -> true. Kursi dikunci sampai transaksi selesai.
+ */
+export async function seatsReclaimable(tx: Tx, orderId: number): Promise<boolean> {
+  const [o] = await tx<{ quantity: number; selection_mode: string }[]>`
+    SELECT o.quantity, tc.selection_mode FROM orders o JOIN ticket_categories tc ON tc.id = o.ticket_category_id
+    WHERE o.id = ${orderId}
+  `;
+  if (o?.selection_mode !== "seat") return true;
+  const rows = await tx<{ seat_id: number }[]>`
+    SELECT seat_id::int FROM order_holders WHERE order_id = ${orderId} AND seat_id IS NOT NULL
+  `;
+  // kursi yang dihapus karena mapping berubah membuat seat_id pemegang NULL -> tidak bisa diambil ulang
+  if (rows.length !== o.quantity) return false;
+  const ids = rows.map((r) => r.seat_id);
+  const [clash] = await tx<{ id: number }[]>`
+    SELECT s.id FROM event_seats s
+    WHERE s.id IN ${tx(ids)}
+      AND ((s.status = 'sold' AND s.order_id IS DISTINCT FROM ${orderId})
+        OR EXISTS (SELECT 1 FROM seat_holds h WHERE h.seat_id = s.id AND h.expires_at > now()
+                   AND (h.order_id IS NULL OR h.order_id <> ${orderId})))
+    FOR UPDATE OF s
+  `;
+  return !clash;
+}
+
+/**
  * Dipanggil markOrderPaid: kursi order jadi sold & hold dihapus. Kursi yang sudah terjual ke order lain atau
  * sedang ditahan orang lain -> lempar (pelunasan dibatalkan seluruhnya). Hasil: seat_id per posisi pemegang.
  */

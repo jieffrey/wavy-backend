@@ -86,6 +86,8 @@ export const termsSchema = z.object({
 export const lineupSchema = z.object({ artist_ids: z.array(z.number().int().positive()).max(30) });
 
 export const verifySchema = z.object({ approve: z.boolean() });
+// pembayaran terlambat yang perlu refund: ditandai selesai setelah dana dikembalikan di luar sistem
+export const refundHandledSchema = z.object({ note: z.string().trim().min(1, "must not be empty").max(500) });
 
 // qr_code = isi QR (kamera), code = kode 12 karakter (Input kode). event_id = event ruang kerja yang sedang divalidasi.
 export const scanSchema = z

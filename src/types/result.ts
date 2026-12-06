@@ -58,7 +58,8 @@ export type ErrorCode =
   | "SEAT_HOLD_EXPIRED"
   | "SEATS_REQUIRED"
   | "SEATS_SOLD"
-  | "NOT_SEAT_CATEGORY";
+  | "NOT_SEAT_CATEGORY"
+  | "REFUND_NOT_REQUIRED";
 
 export type Result<T> =
   | { ok: true; data: T }

@@ -1,8 +1,10 @@
+import type { TransactionSql } from "postgres";
 import { sql } from "../../db/client";
 import { ok, fail, type Result } from "../../types/result";
 import { expireOrder } from "../../utils/order-expiry";
 import { markOrderPaid } from "../../utils/order-payment";
-import { seatHoldValid } from "../venue/seat.service";
+import { seatHoldValid, seatsReclaimable } from "../venue/seat.service";
+import { remainingQuotaSql } from "../../utils/quota";
 import { paymentMode, type PaymentMode, type SimulatedMethod } from "../../utils/payment-mode";
 import { midtrans, midtransConfig, midtransSignature, MidtransError, type MidtransStatus } from "./midtrans.client";
 
@@ -19,9 +21,11 @@ type OrderRow = {
   email: string;
   phone: string;
   payment_ref: string | null;
+  refund_required_at?: Date | null;
 };
 
-export type PaymentOutcome = "paid" | "expired" | "pending" | "ignored";
+export type PaymentOutcome = "paid" | "expired" | "pending" | "ignored" | "refund_required";
+type RefundReason = "quota" | "seats" | "cancelled" | "rejected";
 
 // order_id Midtrans: unik per percobaan bayar, id order Wavy bisa dibaca balik
 export const paymentRef = (orderId: number) =>
@@ -51,6 +55,8 @@ export async function applyMidtransStatus(st: MidtransStatus): Promise<PaymentOu
     // order sudah dibatalkan customer, tapi Snap yang masih terbuka sempat membuat transaksi baru:
     // tutup transaksi itu supaya tidak bisa dibayar (dikerjakan di luar transaksi DB, lihat bawah)
     if (order.status === "cancelled" && st.transaction_status === "pending") return "close";
+    // uang masuk setelah order tidak pending lagi: ambil ulang (expired) atau tandai perlu refund
+    if (order.status !== "pending_payment" && isSettled(st)) return lateSettlement(tx, order, st);
     if (order.status !== "pending_payment") return order.status === "expired" ? "expired" : "ignored";
 
     if (isSettled(st)) {
@@ -68,6 +74,48 @@ export async function applyMidtransStatus(st: MidtransStatus): Promise<PaymentOu
   if (outcome !== "close") return outcome;
   await midtrans.expireTransaction(st.order_id).catch(() => {});
   return "ignored";
+}
+
+/**
+ * Pelunasan Midtrans untuk order yang sudah expired / batal / ditolak (webhook terlambat, atau customer membayar di
+ * Snap yang masih terbuka). Order dikunci pemanggil (FOR UPDATE).
+ *   - expired + kuota kategori masih cukup + (kategori seat) kursinya belum diambil orang lain:
+ *     order dihidupkan lagi sebentar lalu dilunasi lewat markOrderPaid (tiket, kursi sold, notifikasi seperti biasa)
+ *   - selain itu: tandai perlu refund (dashboard admin/EO), kuota & kursi tidak disentuh, customer diberi notifikasi
+ * Idempoten: order yang sudah ditandai tidak diproses ulang.
+ */
+async function lateSettlement(tx: TransactionSql<any>, order: OrderRow, st: MidtransStatus): Promise<PaymentOutcome> {
+  if (order.refund_required_at) return "refund_required";
+  const payment = { method: "midtrans" as const, ref: st.order_id, type: st.payment_type ?? null };
+
+  let reason: RefundReason | null = order.status === "cancelled" ? "cancelled" : order.status === "rejected" ? "rejected" : null;
+  if (order.status === "expired") {
+    // urutan lock sama dengan reserveOrder: kategori lalu kursi
+    const [cat] = await tx<{ remaining: number }[]>`
+      SELECT ${remainingQuotaSql(tx)} AS remaining FROM ticket_categories tc WHERE tc.id = ${order.ticket_category_id} FOR UPDATE
+    `;
+    if (!cat || cat.remaining < order.quantity) reason = "quota";
+    else if (!(await seatsReclaimable(tx, order.id))) reason = "seats";
+    else {
+      await tx`UPDATE orders SET status = 'pending_payment', expires_at = now() + interval '1 minute' WHERE id = ${order.id}`;
+      await markOrderPaid(tx, order, payment);
+      return "paid";
+    }
+  }
+  if (!reason) return "ignored"; // status lain (refunded) tidak pernah menerima pembayaran baru
+
+  await tx`
+    UPDATE orders SET refund_required_at = now(), refund_reason = ${reason}, payment_method = 'midtrans',
+                      payment_ref = ${payment.ref}, payment_type = COALESCE(${payment.type}, payment_type)
+    WHERE id = ${order.id}
+  `;
+  const [event] = await tx<{ title: string }[]>`SELECT title FROM events WHERE id = ${order.event_id}`;
+  await tx`
+    INSERT INTO notifications (customer_id, title, message)
+    VALUES (${order.customer_id}, ${`Pembayaran diterima, tiket tidak tersedia: ${event?.title ?? ""}`},
+            ${`Pembayaran pesanan #${order.id} masuk setelah pesanan tidak berlaku lagi dan tiketnya sudah tidak tersedia. Dana akan dikembalikan oleh penyelenggara; kami akan menghubungimu.`})
+  `;
+  return "refund_required";
 }
 
 export const paymentService = {
@@ -144,7 +192,9 @@ export const paymentService = {
     if (!order) return fail(404, "order not found");
 
     let outcome: PaymentOutcome = "ignored";
-    if (order.status === "pending_payment" && order.payment_ref && midtransConfig().configured) {
+    // expired juga dicek: pembayaran yang masuk terlambat diambil ulang / ditandai perlu refund (lateSettlement)
+    const checkable = order.status === "pending_payment" || (order.status === "expired" && !order.refund_required_at);
+    if (checkable && order.payment_ref && midtransConfig().configured) {
       try {
         const st = await midtrans.getStatus(order.payment_ref);
         outcome = st ? await applyMidtransStatus(st) : "pending";
