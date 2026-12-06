@@ -1,5 +1,6 @@
 import type { TransactionSql } from "postgres";
 import { newTicketCode, signQr } from "./ticket-signing";
+import { queueOrderWhatsApp } from "../modules/notification/whatsapp.service";
 
 type PayableOrder = {
   id: number;
@@ -55,5 +56,7 @@ export async function markOrderPaid(tx: TransactionSql<any>, order: PayableOrder
     VALUES (${order.customer_id}, ${`Pembayaran berhasil: ${title}`},
             ${`Pesanan #${order.id} lunas. ${order.quantity} e-ticket ${title} sudah ada di Tiket saya.`})
   `;
+  // WA e-ticket: dikirim setelah transaksi ini commit; gagal kirim hanya dicatat (whatsapp_logs), tidak membatalkan pelunasan
+  queueOrderWhatsApp(order.id, "order_paid");
   return true;
 }
