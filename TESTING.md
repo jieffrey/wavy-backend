@@ -346,7 +346,15 @@ Env: `MIDTRANS_SERVER_KEY`, `MIDTRANS_CLIENT_KEY`, `MIDTRANS_IS_PRODUCTION=false
 - `order_id` Midtrans = `WAVY-<id order>-<acak>`, unik per percobaan; yang terakhir disimpan di `orders.payment_ref`.
 - `settlement` / `capture` (fraud accept) → lunas lewat `markOrderPaid` (sama dengan approve manual admin).
 - `expire` / `cancel` / `deny` dari percobaan terakhir → `expired`, kuota lepas.
-- Test: `tests/payment.test.ts` (Midtrans di-mock).
+- Pembayaran yang masuk **setelah** order tidak pending lagi (migration 010, juga lewat `payment-status` untuk order expired):
+  - order `expired` dan kuota kategori (serta kursinya, untuk kategori seat) masih tersedia → order diambil ulang dan lunas
+    lewat `markOrderPaid` (outcome `paid`);
+  - selain itu (kuota habis, kursi sudah diambil, order `cancelled`/`rejected`) → status order tidak berubah, ditandai
+    **perlu refund** (`refund_required_at`, `refund_reason` = `quota`/`seats`/`cancelled`/`rejected`, outcome `refund_required`),
+    customer dapat notifikasi, dan order tampil di `GET /backstage/dashboard` → `refunds_required` (admin semua, EO miliknya).
+  - Setelah dana dikembalikan di luar sistem: `POST /backstage/orders/:id/refund-handled` body `{ note }` (wajib, maks 500).
+    Kedua kali / order yang tidak perlu refund → 409 `REFUND_NOT_REQUIRED`.
+- Test: `tests/payment.test.ts`, `tests/late-payment.test.ts` (Midtrans di-mock).
 
 ## Rekening & Informasi Legal EO (migration 007)
 
@@ -381,3 +389,36 @@ Section = potongan tribun (A1..An, B1..Bn) atau blok floor (VIP-1, FES-1, ...). 
 Aturan (400 `VALIDATION_ERROR`): template harus ada, key section harus ada di template, satu section satu kategori,
 kategori harus milik event yang sama (juga FK komposit di DB), `template_key: null` tanpa section. EO lain: 403 `NOT_OWNER`.
 Seed demo: Garuda Listrik (stadion, semua status section) dan Kopi Pagi Jazz Night (arena, habis).
+
+## Kursi bernomor (migration 009)
+
+Kategori `selection_mode = 'seat'`: kursi dibuat dari layout template untuk section yang dipetakan ke kategori itu;
+kuota kategori = jumlah kursinya. Kategori `section` tetap seperti sebelumnya; satu event boleh campur.
+
+| Method | Path | Auth | Isi |
+|---|---|---|---|
+| GET | `/concerts/:id/seats?section=A10` | publik | `{ section, sold: [[baris, kursi]], held: [[baris, kursi]] }` |
+| GET | `/concerts/:id/seats/hold` | customer | hold milik customer yang belum jadi order: `{ category_id, expires_at, seats }` |
+| POST | `/concerts/:id/seats/hold` | customer | body `{ seats: [{section,row,seat}] }`, mengganti seluruh hold, berlaku 10 menit; `[]` = lepas |
+| DELETE | `/concerts/:id/seats/hold` | customer | lepas hold |
+
+- Hold mengikuti aturan `POST /orders`: EO aktif (`ORGANIZER_SUSPENDED`), event published & dalam tenggat
+  (`SALES_CLOSED` / `SALES_ENDED` / `SALES_NOT_STARTED`), kategori aktif (`CATEGORY_INACTIVE`) dan dalam periode jualnya
+  (`CATEGORY_NOT_ON_SALE`). Maks 4 kursi, satu kategori; kursi diambil orang lain → 409 `SEAT_TAKEN`.
+- `POST /orders` kategori seat wajib `seats` = kursi yang sedang ditahan (`SEATS_REQUIRED`, `SEAT_HOLD_EXPIRED`).
+- Test: `tests/venue-seats.test.ts`.
+
+### Hold demo (database lokal)
+
+Hold dari `seed-demo-v3` hanya berlaku 10 menit; setelah itu peta Garuda Listrik hanya menampilkan kursi terjual.
+Untuk demo/screenshot, buat ulang hold-nya:
+
+```bash
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/wavy_local DATABASE_SSL=disable bun scripts/demo-holds.ts
+DATABASE_URL=... bun scripts/demo-holds.ts --minutes=30   # berlaku 30 menit (1–120)
+```
+
+- Menghidupkan lagi order pending demo Pembeli Demo Tiga (Kursi Tengah, A10 baris 2 kursi 11–12) beserta hold kursinya.
+- **Hanya host lokal** (`localhost` / `127.0.0.1` / `::1`); `DATABASE_URL` ke Neon atau host lain ditolak sebelum
+  koneksi dibuat, jadi `bun scripts/demo-holds.ts` dengan `.env` biasa tidak mengubah apa pun.
+- Ditolak juga bila kursi demo sudah terjual ke order lain atau sedang ditahan pembeli lain. Satu transaksi.
