@@ -4,6 +4,7 @@ import { ok, fail, type Result } from "../../types/result";
 import { MAX_TICKETS_PER_ORDER } from "../customer/customer.schema";
 import { venueLayoutSchema, type VenueLayout } from "./venue.layout";
 import { sectionSeats, type SeatRef } from "./venue.seats";
+import { categoryStatus, salesError, salesStatus, type CategoryWindow, type SalesWindow } from "../../utils/sales-status";
 
 // Kursi bernomor (migration 009). Aturan:
 //   - kursi dibuat dari layout template untuk section yang dipetakan ke kategori selection_mode = 'seat';
@@ -172,6 +173,38 @@ async function holdView(db: Db, eventId: number, customerId: number): Promise<Ho
   };
 }
 
+/**
+ * Hold kursi mengikuti aturan yang sama dengan POST /orders (customer.service.reserveOrder): EO aktif, event
+ * published & dalam tenggat jual, kategori aktif & dalam periode jualnya. Kuota tidak dicek di sini: kategori seat
+ * kuotanya = jumlah kursi, ketersediaan dicek per kursi (sold / hold).
+ */
+async function saleOpen(tx: Tx, eventId: number, categoryId: number): Promise<Result<null>> {
+  const [ev] = await tx<(SalesWindow & { organizer_status: string; now: Date })[]>`
+    SELECT e.status, e.sales_start_at, e.sales_end_at, now() AS now, o.status AS organizer_status
+    FROM events e JOIN organizers o ON o.id = e.organizer_id WHERE e.id = ${eventId}
+  `;
+  if (!ev) return fail(404, "event not found");
+  if (ev.organizer_status !== "active") return fail(409, "ticket sales for this event are suspended", "ORGANIZER_SUSPENDED");
+  const status = salesStatus(ev, 1, ev.now);
+  if (status !== "open") {
+    const { message, code } = salesError(ev, status);
+    return fail(409, message, code);
+  }
+  const [cat] = await tx<(CategoryWindow & { selection_mode: string })[]>`
+    SELECT is_active, sales_start_at, sales_end_at, selection_mode FROM ticket_categories WHERE id = ${categoryId}
+  `;
+  if (!cat?.is_active) return fail(409, "this ticket category is not available", "CATEGORY_INACTIVE");
+  const catStatus = categoryStatus(ev, cat, 1, ev.now);
+  if (catStatus !== "open")
+    return fail(409, "this ticket category is not on sale right now", "CATEGORY_NOT_ON_SALE", {
+      sales_status: catStatus,
+      sales_start_at: cat.sales_start_at,
+      sales_end_at: cat.sales_end_at,
+    });
+  if (cat.selection_mode !== "seat") return fail(400, "this ticket category is not sold per seat", "NOT_SEAT_CATEGORY");
+  return ok(null);
+}
+
 export const seatService = {
   /** GET /concerts/:id/seats?section=A1 — ringan: hanya kursi yang tidak tersedia. */
   async status(eventId: number, section: string) {
@@ -209,10 +242,8 @@ export const seatService = {
         if (!seats) return fail(404, "seat not found");
         const cats = new Set(seats.map((s) => s.ticket_category_id));
         if (cats.size !== 1) return fail(400, "seats must be in one ticket category", "VALIDATION_ERROR", { field: "seats" });
-        const [cat] = await tx<{ is_active: boolean; selection_mode: string }[]>`
-          SELECT is_active, selection_mode FROM ticket_categories WHERE id = ${[...cats][0]}
-        `;
-        if (!cat?.is_active) return fail(409, "this ticket category is not available", "CATEGORY_INACTIVE");
+        const open = await saleOpen(tx, eventId, [...cats][0]);
+        if (!open.ok) return open;
         const sold = seats.filter((s) => s.status === "sold").map(refOf);
         if (sold.length) return fail(409, "seat is no longer available", "SEAT_TAKEN", { seats: sold });
         const ids = seats.map((s) => s.id);

@@ -16,8 +16,8 @@ async function stadiumLayout() {
 }
 
 /** event: kategori Reguler (section) di A2, kategori Kursi VIP (seat) di A1. */
-async function seatEvent() {
-  const ev = await createEventWithCategory({ quota: 50 });
+async function seatEvent(organizerId?: number) {
+  const ev = await createEventWithCategory({ quota: 50, organizerId });
   const [vip] = await sql<{ id: number }[]>`
     INSERT INTO ticket_categories (event_id, name, price, quota, selection_mode)
     VALUES (${ev.eventId}, 'Kursi VIP', 750000, 1, 'seat') RETURNING id
@@ -117,6 +117,51 @@ describe("hold kursi", () => {
     expect((await call("GET", `/concerts/${e.eventId}/seats/hold`, a.token)).body.seats).toEqual([]);
     const res = await hold(b.token, e.eventId, [A1(1, 7)]);
     expect(res.status).toBe(200);
+  });
+});
+
+describe("hold kursi mengikuti aturan order", () => {
+  test("kategori nonaktif, di luar periode jual kategori, event tidak published / lewat tenggat, EO suspended: hold ditolak", async () => {
+    const e = await seatEvent();
+    const c = await createCustomer();
+    const tryHold = async () => (await hold(c.token, e.eventId, [A1(5, 1)])).body.error?.code ?? "OK";
+    const reset = async () => {
+      await sql`UPDATE ticket_categories SET is_active = true, sales_start_at = NULL, sales_end_at = NULL WHERE id = ${e.seatCat}`;
+      await sql`UPDATE events SET status = 'published', sales_start_at = NULL, sales_end_at = NULL WHERE id = ${e.eventId}`;
+    };
+    await reset();
+
+    await sql`UPDATE ticket_categories SET is_active = false WHERE id = ${e.seatCat}`;
+    expect(await tryHold()).toBe("CATEGORY_INACTIVE");
+    await reset();
+    await sql`UPDATE ticket_categories SET sales_start_at = now() + interval '1 day' WHERE id = ${e.seatCat}`;
+    expect(await tryHold()).toBe("CATEGORY_NOT_ON_SALE");
+    await reset();
+    await sql`UPDATE ticket_categories SET sales_end_at = now() - interval '1 minute' WHERE id = ${e.seatCat}`;
+    expect(await tryHold()).toBe("CATEGORY_NOT_ON_SALE");
+    await reset();
+    await sql`UPDATE events SET status = 'closed' WHERE id = ${e.eventId}`;
+    expect(await tryHold()).toBe("SALES_CLOSED");
+    await reset();
+    await sql`UPDATE events SET sales_end_at = now() - interval '1 minute' WHERE id = ${e.eventId}`;
+    expect(await tryHold()).toBe("SALES_ENDED");
+    await reset();
+    await sql`UPDATE events SET sales_start_at = now() + interval '1 day' WHERE id = ${e.eventId}`;
+    expect(await tryHold()).toBe("SALES_NOT_STARTED");
+    await reset();
+    // EO suspended (Wavy Official tidak bisa di-suspend: event terpisah milik EO biasa)
+    const [eo] = await sql<{ id: number }[]>`
+      INSERT INTO organizers (name, email, password, status, email_verified_at)
+      VALUES ('EO Uji', ${`eo-seat-${e.eventId}@example.com`}, 'x', 'active', now()) RETURNING id
+    `;
+    const e2 = await seatEvent(Number(eo.id));
+    await sql`UPDATE organizers SET status = 'suspended', suspended_at = now(), suspension_reason = 'uji' WHERE id = ${eo.id}`;
+    expect((await hold(c.token, e2.eventId, [A1(5, 1)])).body.error.code).toBe("ORGANIZER_SUSPENDED");
+
+    // tidak ada hold yang tersisa dari percobaan yang ditolak; setelah semua normal hold berhasil
+    const [{ n }] = await sql<{ n: number }[]>`SELECT COUNT(*)::int AS n FROM seat_holds WHERE event_id = ${e.eventId}`;
+    expect(n).toBe(0);
+    expect(await tryHold()).toBe("OK");
   });
 });
 
