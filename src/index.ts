@@ -14,6 +14,7 @@ import { backstageAccountRoutes, organizerAuthRoutes } from "./modules/backstage
 import backofficeRoutes from "./modules/backoffice/backoffice.routes";
 import uploadRoutes from "./modules/upload/upload.routes";
 import financeRoutes from "./modules/backstage/finance.routes";
+import { venueBackstageRoutes, venuePublicRoutes } from "./modules/venue/venue.routes";
 import { backstageStaffRoutes, staffRoutes } from "./modules/staff/staff.routes";
 import { backstageAuth, type AppEnv } from "./middleware/auth.middleware";
 import { paymentMode } from "./utils/payment-mode";
@@ -41,6 +42,7 @@ app.route("/api/v1/auth/organizer", organizerAuthRoutes);
 app.route("/api/v1/auth", authRoutes);
 app.route("/api/v1", customerRoutes);
 app.route("/api/v1", concertRoutes);
+app.route("/api/v1", venuePublicRoutes);
 app.route("/api/v1", ticketRoutes);
 app.route("/api/v1", reviewRoutes);
 app.route("/api/v1", favoriteRoutes);
@@ -53,6 +55,7 @@ const backstage = new Hono<AppEnv>();
 backstage.use("*", backstageAuth);
 backstage.route("/", backofficeRoutes);
 backstage.route("/", uploadRoutes);
+backstage.route("/", venueBackstageRoutes);
 backstage.route("/", backstageStaffRoutes);
 backstage.route("/", financeRoutes); // Rekening & Informasi Legal EO
 app.route("/api/v1/backstage", backstage);
