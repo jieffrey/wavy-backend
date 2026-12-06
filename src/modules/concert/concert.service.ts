@@ -64,6 +64,8 @@ type CategoryRow = {
   is_active: boolean;
   sales_start_at: Date | null;
   sales_end_at: Date | null;
+  /** section = pilih section, seat = pilih kursi bernomor di peta venue */
+  selection_mode: "section" | "seat";
 };
 
 type ReviewRow = {

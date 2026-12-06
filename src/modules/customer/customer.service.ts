@@ -9,8 +9,17 @@ import { remainingQuotaSql } from "../../utils/quota";
 import { categoryStatus, salesError, salesStatus, type CategoryWindow, type SalesWindow } from "../../utils/sales-status";
 import { maskNik, PRIVACY_VERSION, TERMS_VERSION, withMaskedNik } from "../../utils/buyer-data";
 import { queueOrderWhatsApp, whatsappService } from "../notification/whatsapp.service";
+import { attachHolds, claimHeldSeats, releaseOrderSeats, rollbackOnFail } from "../venue/seat.service";
 
-type CategoryRow = CategoryWindow & { id: number; event_id: number; name: string; price: string; quota: number; sold: number };
+type CategoryRow = CategoryWindow & {
+  id: number;
+  event_id: number;
+  name: string;
+  price: string;
+  quota: number;
+  sold: number;
+  selection_mode: "section" | "seat";
+};
 type OrderRow = {
   id: number;
   customer_id: number;
@@ -37,6 +46,16 @@ type OrderViewRow = OrderRow & {
   banner_url: string | null;
   event_date: Date | null;
   venue: string | null;
+  refunds: CustomerRefund[];
+};
+/** Yang boleh dilihat customer dari payment_refunds (tanpa internal_note). */
+export type CustomerRefund = {
+  id: number;
+  reason: "quota" | "seats" | "cancelled" | "rejected" | "duplicate" | "after_refund";
+  amount: number;
+  created_at: string;
+  handled_at: string | null;
+  customer_message: string;
 };
 type OrderInput = z.output<typeof createOrderSchema>;
 type ProfileInput = z.output<typeof profileSchema>;
@@ -84,7 +103,15 @@ const splitName = (full: string) => {
   return { first: first ?? "", last: rest.join(" ") || null };
 };
 type EventSalesRow = SalesWindow & { now: Date; organizer_status: string; terms_hash: string };
-type HolderRow = { position: number; full_name: string; id_number: string };
+type HolderRow = {
+  position: number;
+  full_name: string;
+  id_number: string;
+  /** kategori seat: kursi pemegang ini */
+  seat_section?: string | null;
+  seat_row?: number | null;
+  seat_number?: number | null;
+};
 type CheckoutProfile = {
   name: string;
   email: string;
@@ -95,9 +122,16 @@ type CheckoutProfile = {
   gender: string;
 };
 
-// LEFT JOIN: order lama tetap tampil walau event/kategorinya sudah tidak ada
+// LEFT JOIN: order lama tetap tampil walau event/kategorinya sudah tidak ada.
+// refunds: pembayaran yang perlu dikembalikan (migration 011) — internal_note TIDAK PERNAH ikut ke customer.
 const orderViewColumns = () => sql`
-  o.*, e.title AS event_title, tc.name AS category_name, e.poster_url, e.banner_url, e.date AS event_date, e.venue
+  o.*, e.title AS event_title, tc.name AS category_name, e.poster_url, e.banner_url, e.date AS event_date, e.venue,
+  COALESCE((
+    SELECT json_agg(json_build_object(
+             'id', r.id, 'reason', r.reason, 'amount', r.amount, 'created_at', r.created_at,
+             'handled_at', r.handled_at, 'customer_message', r.customer_message) ORDER BY r.id)
+    FROM payment_refunds r WHERE r.order_id = o.id
+  ), '[]'::json) AS refunds
 `;
 const orderViewFrom = () => sql`
   FROM orders o
@@ -117,7 +151,7 @@ export const customerService = {
   },
 
   async reserveOrder(customerId: number, input: OrderInput): Promise<Result<OrderRow>> {
-    return sql.begin(async (tx): Promise<Result<OrderRow>> => {
+    return rollbackOnFail(() => sql.begin(async (tx): Promise<Result<OrderRow>> => {
       const [event] = await tx<EventSalesRow[]>`
         SELECT e.status, e.sales_start_at, e.sales_end_at, now() AS now, o.status AS organizer_status,
                left(md5(e.terms::text), 12) AS terms_hash
@@ -158,21 +192,36 @@ export const customerService = {
       if (input.quantity > remaining)
         return fail(409, `not enough tickets available (remaining ${remaining})`, "QUOTA_EXCEEDED");
 
+      // kategori seat: kursi wajib = kursi yang sedang ditahan customer; order berlaku selama hold-nya
+      let seatIds: number[] = [];
+      let holdExpires: Date | null = null;
+      if (cat.selection_mode === "seat") {
+        if (!input.seats?.length)
+          return fail(400, "seats: choose your seats on the venue map first", "SEATS_REQUIRED", { field: "seats" });
+        const claimed = await claimHeldSeats(tx, customerId, input.event_id, cat.id, input.seats);
+        if (!claimed.ok) return claimed;
+        seatIds = claimed.data.seatIds;
+        holdExpires = claimed.data.expiresAt;
+      } else if (input.seats?.length) {
+        return fail(400, "seats: this ticket category is not sold per seat", "NOT_SEAT_CATEGORY", { field: "seats" });
+      }
+
       const total_price = Number(cat.price) * input.quantity;
       // data pemesan sudah divalidasi & dinormalisasi (createOrderSchema): phone = 628xxxxxxxxx, NIK 16 digit
       const [order] = await tx<OrderRow[]>`
         INSERT INTO orders (customer_id, event_id, ticket_category_id, quantity, total_price, status, expires_at, created_at,
                             full_name, email, phone, id_number, birth_date, gender, wa_consent)
         VALUES (${customerId}, ${input.event_id}, ${cat.id}, ${input.quantity}, ${total_price}, 'pending_payment',
-                now() + interval '15 minutes', now(),
+                LEAST(now() + interval '15 minutes', COALESCE(${holdExpires}::timestamptz, 'infinity')), now(),
                 ${input.full_name}, ${input.email}, ${input.phone}, ${input.id_number},
                 ${input.birth_date}, ${input.gender}, ${input.wa_consent})
         RETURNING *
       `;
       for (const [i, h] of input.holders.entries()) {
-        await tx`INSERT INTO order_holders (order_id, position, full_name, id_number)
-                 VALUES (${order.id}, ${i + 1}, ${h.full_name}, ${h.id_number})`;
+        await tx`INSERT INTO order_holders (order_id, position, full_name, id_number, seat_id)
+                 VALUES (${order.id}, ${i + 1}, ${h.full_name}, ${h.id_number}, ${seatIds[i] ?? null})`;
       }
+      if (seatIds.length) await attachHolds(tx, order.id, seatIds);
       // persetujuan checkout sebagai record; WhatsApp hanya bila customer memilih Ya
       await tx`INSERT INTO order_consents (order_id, customer_id, consent_type, version, event_terms_hash)
                VALUES (${order.id}, ${customerId}, 'terms', ${TERMS_VERSION}, ${event.terms_hash}),
@@ -188,8 +237,16 @@ export const customerService = {
                                       id_number = ${input.id_number}, birth_date = ${input.birth_date}, gender = ${input.gender}
                  WHERE id = ${customerId}`;
       }
-      return ok({ ...withMaskedNik(order), holders: input.holders.map((h, i) => ({ position: i + 1, full_name: h.full_name, id_number: maskNik(h.id_number) })) });
-    });
+      return ok({
+        ...withMaskedNik(order),
+        holders: input.holders.map((h, i) => ({
+          position: i + 1,
+          full_name: h.full_name,
+          id_number: maskNik(h.id_number),
+          ...(input.seats?.[i] ? { seat: input.seats[i] } : {}),
+        })),
+      });
+    }));
   },
 
   // Customer membatalkan order pending miliknya: status -> cancelled, kuota langsung lepas
@@ -232,6 +289,7 @@ export const customerService = {
       if (again.status !== "pending_payment") return fail(409, "order is not pending payment", "ORDER_NOT_PENDING");
       await tx`SELECT id FROM ticket_categories WHERE id = ${order.ticket_category_id} FOR UPDATE`;
       await tx`UPDATE orders SET status = 'cancelled' WHERE id = ${id}`;
+      await releaseOrderSeats(tx, id);
       return ok(null);
     });
     if (!result.ok) return result;
@@ -246,7 +304,10 @@ export const customerService = {
     `;
     if (!order) return fail(404, "order not found");
     const holders = await sql<HolderRow[]>`
-      SELECT position, full_name, id_number FROM order_holders WHERE order_id = ${id} ORDER BY position
+      SELECT oh.position, oh.full_name, oh.id_number,
+             s.section_key AS seat_section, s.row_no AS seat_row, s.seat_no AS seat_number
+      FROM order_holders oh LEFT JOIN event_seats s ON s.id = oh.seat_id
+      WHERE oh.order_id = ${id} ORDER BY oh.position
     `;
     return ok({
       ...withMaskedNik(order),

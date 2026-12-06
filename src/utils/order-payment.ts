@@ -1,6 +1,7 @@
 import type { TransactionSql } from "postgres";
 import { newTicketCode, signQr } from "./ticket-signing";
 import { queueOrderWhatsApp } from "../modules/notification/whatsapp.service";
+import { sellOrderSeats } from "../modules/venue/seat.service";
 
 type PayableOrder = {
   id: number;
@@ -35,6 +36,8 @@ export async function markOrderPaid(tx: TransactionSql<any>, order: PayableOrder
   if (!updated) return false;
 
   await tx`UPDATE ticket_categories SET sold = sold + ${order.quantity} WHERE id = ${order.ticket_category_id}`;
+  // kategori seat: kursi order jadi sold (melempar bila kursi sudah diambil pihak lain -> seluruh pelunasan batal)
+  const seatOf = await sellOrderSeats(tx, order.id);
   // tiket ke-n = pemegang ke-n dari checkout; order lama tanpa data pemegang -> nama pemesan
   const holders = await tx<{ full_name: string; id_number: string }[]>`
     SELECT full_name, id_number FROM order_holders WHERE order_id = ${order.id} ORDER BY position
@@ -43,9 +46,9 @@ export async function markOrderPaid(tx: TransactionSql<any>, order: PayableOrder
   for (let i = 0; i < order.quantity; i++) {
     const code = newTicketCode();
     const holder = holders[i] ?? { full_name: buyer?.full_name.slice(0, 100) ?? "", id_number: "" };
-    await tx`INSERT INTO tickets (order_id, code, qr_code, owner_id, holder_name, holder_id_number)
+    await tx`INSERT INTO tickets (order_id, code, qr_code, owner_id, holder_name, holder_id_number, seat_id)
              VALUES (${order.id}, ${code}, ${signQr(code, order.event_id)}, ${order.customer_id},
-                     ${holder.full_name}, ${holder.id_number})`;
+                     ${holder.full_name}, ${holder.id_number}, ${seatOf.get(i + 1) ?? null})`;
   }
 
   // notifikasi in-app (lonceng) di transaksi yang sama: ikut batal kalau pelunasan gagal

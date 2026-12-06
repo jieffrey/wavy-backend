@@ -30,8 +30,21 @@ export const createOrderSchema = z
     agree_terms: z.literal(true, { errorMap: () => ({ message: "terms must be accepted" }) }),
     agree_data: z.literal(true, { errorMap: () => ({ message: "data processing must be accepted" }) }),
     save_to_profile: z.boolean().optional().default(false),
+    // kategori bertipe seat: kursi yang sedang ditahan (POST /concerts/:id/seats/hold); pemegang ke-n = kursi ke-n
+    seats: z
+      .array(
+        z.object({
+          section: z.string().regex(/^[A-Za-z0-9-]{1,20}$/, "seat section is invalid"),
+          row: z.number().int().min(1).max(200),
+          seat: z.number().int().min(1).max(500),
+        })
+      )
+      .max(MAX_TICKETS_PER_ORDER)
+      .optional(),
   })
   .superRefine((v, ctx) => {
+    if (v.seats && v.seats.length !== v.quantity)
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["seats"], message: "one seat is required per ticket" });
     if (v.holders.length !== v.quantity)
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["holders"], message: "one holder is required per ticket" });
   });

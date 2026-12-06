@@ -15,3 +15,17 @@ export const venueMappingSchema = z.object({
 });
 
 export type VenueMappingInput = z.output<typeof venueMappingSchema>;
+
+// POST /concerts/:id/seats/hold: kursi yang ingin ditahan (mengganti hold sebelumnya); [] = lepas semua
+export const seatHoldSchema = z.object({
+  seats: z
+    .array(
+      z.object({
+        section: z.string().regex(/^[A-Za-z0-9-]{1,20}$/, "seat section is invalid"),
+        row: z.number().int().min(1).max(200),
+        seat: z.number().int().min(1).max(500),
+      })
+    )
+    .max(20),
+});
+export type SeatHoldInput = z.output<typeof seatHoldSchema>;

@@ -16,6 +16,10 @@ export type ManifestTicket = {
   owner_name: string;
   status: "valid" | "scanned";
   scanned_at: Date | null;
+  /** kategori seat: Section / Baris / Kursi */
+  seat_section: string | null;
+  seat_row: number | null;
+  seat_number: number | null;
 };
 
 const assignedEventsSql = (staffId: number) => sql<
@@ -110,8 +114,10 @@ export const staffService = {
     if (!access.ok) return access;
     const tickets = await sql<ManifestTicket[]>`
       SELECT t.id, t.code, tc.name AS category, COALESCE(NULLIF(t.holder_name, ''), NULLIF(c.name, ''), 'Pemilik tiket') AS owner_name,
-        CASE WHEN t.is_scanned THEN 'scanned' ELSE 'valid' END AS status, t.scanned_at
+        CASE WHEN t.is_scanned THEN 'scanned' ELSE 'valid' END AS status, t.scanned_at,
+        s.section_key AS seat_section, s.row_no AS seat_row, s.seat_no AS seat_number
       FROM tickets t
+      LEFT JOIN event_seats s ON s.id = t.seat_id
       JOIN orders o ON o.id = t.order_id
       JOIN ticket_categories tc ON tc.id = o.ticket_category_id
       JOIN customers c ON c.id = t.owner_id

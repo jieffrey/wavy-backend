@@ -7,6 +7,7 @@ import {
   categoryActiveSchema,
   artistSchema,
   verifySchema,
+  refundHandledSchema,
   scanSchema,
   imageSchema,
   imageOrderSchema,
@@ -85,6 +86,8 @@ backofficeRoutes.get("/orders/export", async (c) => {
 backofficeRoutes.get("/orders/:id", ctl.getOrder);
 backofficeRoutes.post("/orders/:id/verify", zv(verifySchema), ctl.verifyOrder);
 backofficeRoutes.post("/orders/:id/refund", ctl.refundOrder);
+// :id = payment_refunds.id (satu pembayaran Midtrans yang perlu dikembalikan)
+backofficeRoutes.post("/refunds/:id/handled", zv(refundHandledSchema), ctl.refundHandled);
 backofficeRoutes.post("/scan/validate", zv(scanSchema), ctl.scanValidate);
 
 export default backofficeRoutes;

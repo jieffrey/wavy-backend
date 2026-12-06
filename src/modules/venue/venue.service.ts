@@ -6,6 +6,7 @@ import { eventFor } from "../backoffice/backoffice.service";
 import { concertService } from "../concert/concert.service";
 import { sectionKeys, venueLayoutSchema, type VenueLayout } from "./venue.layout";
 import type { VenueMappingInput } from "./venue.schema";
+import { rollbackOnFail, SeatRollback, syncSeats } from "./seat.service";
 
 export type VenueTemplate = { key: string; name: string; layout: VenueLayout };
 type SectionMap = { key: string; category_id: number };
@@ -67,6 +68,7 @@ export const venueService = {
         sales_status: c.sales_status,
         sales_start_at: c.sales_start_at,
         sales_end_at: c.sales_end_at,
+        selection_mode: c.selection_mode ?? "section",
       })),
     });
   },
@@ -84,10 +86,11 @@ export const venueService = {
    * kategori harus milik event ini (dicek di sini dan ditegakkan FK komposit di DB). Template null = hapus venue.
    */
   async setMapping(actor: BackstageActor, eventId: number, input: VenueMappingInput) {
-    return sql.begin(async (tx): Promise<Result<{ template_key: string | null; sections: SectionMap[] }>> => {
+    return rollbackOnFail(() => sql.begin(async (tx): Promise<Result<{ template_key: string | null; sections: SectionMap[] }>> => {
       const access = await eventFor(actor, eventId, tx, true);
       if (!access.ok) return access;
       const sections = input.sections;
+      let layout: VenueLayout | null = null;
       if (input.template_key === null) {
         if (sections.length)
           return fail(400, "sections: event tanpa template venue tidak punya section", "VALIDATION_ERROR", { field: "sections" });
@@ -95,6 +98,7 @@ export const venueService = {
         const template = await templateByKey(input.template_key, tx);
         if (!template)
           return fail(400, "template_key: template venue tidak ditemukan", "VALIDATION_ERROR", { field: "template_key" });
+        layout = template.layout;
         const valid = new Set(sectionKeys(template.layout));
         const unknown = sections.find((s) => !valid.has(s.key));
         if (unknown)
@@ -114,17 +118,42 @@ export const venueService = {
         if (owned.length !== categoryIds.length)
           return fail(400, "sections: kategori harus milik event ini", "VALIDATION_ERROR", { field: "sections" });
       }
+      // ganti template = posisi semua kursi berubah walau nomornya sama: tidak boleh bila ada kursi terjual/ditahan
+      const [cur] = await tx<{ venue_template: string | null }[]>`SELECT venue_template FROM events WHERE id = ${eventId}`;
+      if ((cur?.venue_template ?? null) !== input.template_key) {
+        const taken = await tx<{ section_key: string }[]>`
+          SELECT DISTINCT s.section_key FROM event_seats s
+          WHERE s.event_id = ${eventId}
+            AND (s.status = 'sold' OR EXISTS (SELECT 1 FROM seat_holds h WHERE h.seat_id = s.id AND h.expires_at > now()))
+          ORDER BY 1
+        `;
+        if (taken.length)
+          return fail(409, `seats already sold or held in section ${taken.map((t) => t.section_key).join(", ")}`, "SEATS_SOLD", {
+            sections: taken.map((t) => t.section_key),
+          });
+        // template baru: kursi lama dibuat ulang dari layout baru
+        await tx`DELETE FROM event_seats WHERE event_id = ${eventId}`;
+      }
+      // kursi (kategori seat): tolak bila kursi terjual/ditahan ikut berubah, lalu buang kursi yang tidak dipakai lagi
+      const pruned = await syncSeats(tx, eventId, sections, layout, "check+prune");
+      if (!pruned.ok) return pruned;
       await tx`UPDATE events SET venue_template = ${input.template_key}, updated_at = now() WHERE id = ${eventId}`;
-      await tx`DELETE FROM event_venue_sections WHERE event_id = ${eventId}`;
+      // diff (bukan hapus semua): kursi yang tetap di section yang sama tidak ikut terhapus (FK kursi -> section)
+      const keep = sections.map((s) => s.key);
+      if (keep.length) await tx`DELETE FROM event_venue_sections WHERE event_id = ${eventId} AND section_key NOT IN ${tx(keep)}`;
+      else await tx`DELETE FROM event_venue_sections WHERE event_id = ${eventId}`;
       for (const s of sections) {
         await tx`INSERT INTO event_venue_sections (event_id, section_key, ticket_category_id)
-                 VALUES (${eventId}, ${s.key}, ${s.category_id})`;
+                 VALUES (${eventId}, ${s.key}, ${s.category_id})
+                 ON CONFLICT (event_id, section_key) DO UPDATE SET ticket_category_id = EXCLUDED.ticket_category_id`;
       }
+      const filled = await syncSeats(tx, eventId, sections, layout, "fill");
+      if (!filled.ok) throw new SeatRollback(filled);
       const saved = await tx<SectionMap[]>`
         SELECT section_key AS key, ticket_category_id::int AS category_id
         FROM event_venue_sections WHERE event_id = ${eventId} ORDER BY section_key
       `;
       return ok({ template_key: input.template_key, sections: saved });
-    });
+    }));
   },
 };

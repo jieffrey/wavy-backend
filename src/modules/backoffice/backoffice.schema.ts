@@ -51,6 +51,8 @@ export const ticketCategorySchema = z
     sales_start_at: salesDate,
     sales_end_at: salesDate,
     is_active: z.boolean().optional(),
+    // section = pilih section (kuota per kategori), seat = pilih kursi bernomor (kuota = jumlah kursi di venue)
+    selection_mode: z.enum(["section", "seat"]).optional(),
   })
   .refine(
     (c) => !c.sales_start_at || !c.sales_end_at || new Date(c.sales_end_at) > new Date(c.sales_start_at),
@@ -84,6 +86,12 @@ export const termsSchema = z.object({
 export const lineupSchema = z.object({ artist_ids: z.array(z.number().int().positive()).max(30) });
 
 export const verifySchema = z.object({ approve: z.boolean() });
+// pembayaran terlambat yang perlu refund: ditandai selesai setelah dana dikembalikan di luar sistem
+// internal_note: wajib, hanya admin/EO. customer_message: opsional, tampil di halaman order customer.
+export const refundHandledSchema = z.object({
+  internal_note: z.string().trim().min(1, "must not be empty").max(500),
+  customer_message: z.string().trim().max(500).optional().default(""),
+});
 
 // qr_code = isi QR (kamera), code = kode 12 karakter (Input kode). event_id = event ruang kerja yang sedang divalidasi.
 export const scanSchema = z

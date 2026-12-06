@@ -169,10 +169,10 @@ describe("POST /payments/midtrans/notification", () => {
     expect(await orderStatus(o.id)).toBe("expired");
     const after = await call("GET", `/concerts/${o.eventId}`);
     expect(remaining(after.body)).toBe(5);
-    // settlement yang datang terlambat tidak menghidupkan order expired
+    // settlement yang datang terlambat: kuota masih ada -> order diambil ulang & lunas (lihat late-payment.test.ts)
     const late = await call("POST", "/payments/midtrans/notification", undefined, notif(ref, "settlement"));
-    expect(late.body.outcome).toBe("expired");
-    expect(await orderStatus(o.id)).toBe("expired");
+    expect(late.body.outcome).toBe("paid");
+    expect(await orderStatus(o.id)).toBe("paid");
   });
 
   test("cancel/deny dari percobaan lama tidak membatalkan percobaan baru", async () => {
