@@ -20,12 +20,18 @@ type TicketRow = {
   venue: string;
   category: string;
   poster_url: string;
+  /** kategori seat: Section / Baris / Kursi (null untuk kategori per section) */
+  seat_section: string | null;
+  seat_row: number | null;
+  seat_number: number | null;
 };
 
 const walletSelect = sql`
   SELECT t.id, t.order_id, t.owner_id, t.code, t.qr_code, t.is_scanned, t.holder_name, t.holder_id_number,
-         e.id AS event_id, e.title, e.date, e.venue, e.category, e.poster_url
+         e.id AS event_id, e.title, e.date, e.venue, e.category, e.poster_url,
+         s.section_key AS seat_section, s.row_no AS seat_row, s.seat_no AS seat_number
   FROM tickets t
+  LEFT JOIN event_seats s ON s.id = t.seat_id
   JOIN orders o ON o.id = t.order_id
   JOIN events e ON e.id = o.event_id
 `;

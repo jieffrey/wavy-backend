@@ -2,6 +2,7 @@ import { sql } from "../../db/client";
 import { ok, fail, type Result } from "../../types/result";
 import { expireOrder } from "../../utils/order-expiry";
 import { markOrderPaid } from "../../utils/order-payment";
+import { seatHoldValid } from "../venue/seat.service";
 import { paymentMode, type PaymentMode, type SimulatedMethod } from "../../utils/payment-mode";
 import { midtrans, midtransConfig, midtransSignature, MidtransError, type MidtransStatus } from "./midtrans.client";
 
@@ -87,6 +88,9 @@ export const paymentService = {
       if (order.status === "paid") return fail(409, "order has already been paid", "ORDER_ALREADY_PAID");
       if (order.status === "expired") return fail(409, "order has expired", "ORDER_EXPIRED");
       if (order.status !== "pending_payment") return fail(409, "order is not pending payment", "ORDER_NOT_PENDING");
+      // kategori seat: bayar setelah hold kursi habis ditolak
+      const seats = await seatHoldValid(tx, id);
+      if (!seats.ok) return seats;
       await markOrderPaid(tx, order, { method: "simulation", type: method });
       return ok({ id: order.id, status: "paid" });
     });

@@ -105,7 +105,7 @@ describe("app staff: event tugas & manifest", () => {
     expect(m.status).toBe(200);
     expect(m.body.keys[0].alg).toBe("Ed25519");
     expect(m.body.tickets).toHaveLength(2);
-    expect(Object.keys(m.body.tickets[0]).sort()).toEqual(["category", "code", "id", "owner_name", "scanned_at", "status"]);
+    expect(Object.keys(m.body.tickets[0]).sort()).toEqual(["category", "code", "id", "owner_name", "scanned_at", "seat_number", "seat_row", "seat_section", "status"]);
     expect(m.body.tickets[0]).toMatchObject({ category: "Festival", owner_name: "Rina Pemilik", status: "valid" });
     const raw = JSON.stringify(m.body);
     for (const secret of ["rahasia@pemilik.test", "3201000000000001", "0812"]) expect(raw).not.toContain(secret);

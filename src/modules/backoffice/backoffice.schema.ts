@@ -51,6 +51,8 @@ export const ticketCategorySchema = z
     sales_start_at: salesDate,
     sales_end_at: salesDate,
     is_active: z.boolean().optional(),
+    // section = pilih section (kuota per kategori), seat = pilih kursi bernomor (kuota = jumlah kursi di venue)
+    selection_mode: z.enum(["section", "seat"]).optional(),
   })
   .refine(
     (c) => !c.sales_start_at || !c.sales_end_at || new Date(c.sales_end_at) > new Date(c.sales_start_at),

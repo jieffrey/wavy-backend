@@ -18,6 +18,7 @@ import {
   type SalesStatus,
 } from "../../utils/sales-status";
 import { officialOrganizerId } from "../../utils/official";
+import { releaseOrderSeats, resyncEventSeats, rollbackOnFail, seatHoldValid, SeatRollback, unsellOrderSeats } from "../venue/seat.service";
 import { parseTerms, termsToHtml, type TermsGroup } from "../../utils/terms";
 
 // Backstage (PLAN-v3 §3.2): satu service untuk EO dan admin.
@@ -57,6 +58,7 @@ type CategoryRow = {
   sales_start_at: Date | null;
   sales_end_at: Date | null;
   is_active: boolean;
+  selection_mode: "section" | "seat";
 };
 type ArtistRow = { id: number; organizer_id: number; name: string; genre: string; photo_url: string; bio: string };
 type OrderRow = {
@@ -80,6 +82,10 @@ type ScannedTicket = {
   venue: string;
   category_name: string | null;
   owner_name: string | null;
+  holder_name: string;
+  seat_section: string | null;
+  seat_row: number | null;
+  seat_number: number | null;
 };
 type EventInput = z.output<typeof eventSchema>;
 type CategoryInput = z.output<typeof ticketCategorySchema>;
@@ -518,9 +524,9 @@ export const backofficeService = {
     const [dup] = await sql`SELECT 1 FROM ticket_categories WHERE event_id = ${eventId} AND name = ${input.name}`;
     if (dup) return fail(409, "ticket category name already exists in this event", "VALIDATION_ERROR", { field: "name" });
     const [cat] = await sql<CategoryRow[]>`
-      INSERT INTO ticket_categories (event_id, name, price, quota, benefits, sales_start_at, sales_end_at, is_active)
+      INSERT INTO ticket_categories (event_id, name, price, quota, benefits, sales_start_at, sales_end_at, is_active, selection_mode)
       VALUES (${eventId}, ${input.name}, ${input.price}, ${input.quota}, ${input.benefits ?? ""}, ${start}, ${end},
-              ${input.is_active ?? true})
+              ${input.is_active ?? true}, ${input.selection_mode ?? "section"})
       RETURNING *
     `;
     return ok(cat);
@@ -529,10 +535,11 @@ export const backofficeService = {
   async updateCategory(actor: Actor, id: number, input: CategoryInput) {
     // lock kategori (sama dengan POST /orders) supaya reservasi baru tidak menyelip
     // di antara hitung reserved dan update kuota
-    return sql.begin(async (tx): Promise<Result<CategoryRow>> => {
+    return rollbackOnFail(() => sql.begin(async (tx): Promise<Result<CategoryRow>> => {
       const access = await categoryFor(actor, id, tx, true);
       if (!access.ok) return access;
       const cat = access.data;
+      const mode = input.selection_mode ?? cat.selection_mode;
       const start = input.sales_start_at === undefined ? cat.sales_start_at : toDate(input.sales_start_at);
       const end = input.sales_end_at === undefined ? cat.sales_end_at : toDate(input.sales_end_at);
       const windowError = salesWindowError(new Date(cat.event_date), start, end);
@@ -544,17 +551,25 @@ export const backofficeService = {
       const [{ reserved }] = await tx<{ reserved: number }[]>`
         SELECT (tc.sold + ${activePendingSql(tx)})::int AS reserved FROM ticket_categories tc WHERE tc.id = ${id}
       `;
-      if (input.quota < reserved)
+      // tipe pilih (section/kursi) hanya bisa diganti sebelum ada penjualan
+      if (mode !== cat.selection_mode && reserved > 0)
+        return fail(409, "selection mode cannot change after tickets are sold or reserved", "CATEGORY_HAS_ORDERS");
+      // kategori seat: kuota mengikuti jumlah kursi (disetel resyncEventSeats), input kuota diabaikan bila sudah ada kursi
+      if (mode === "section" && input.quota < reserved)
         return fail(400, `quota cannot be lower than reserved tickets (${reserved})`, "QUOTA_BELOW_RESERVED");
-      const [updated] = await tx<CategoryRow[]>`
+      await tx`
         UPDATE ticket_categories SET name = ${input.name}, price = ${input.price}, quota = ${input.quota},
           benefits = ${input.benefits ?? cat.benefits}, sales_start_at = ${start}, sales_end_at = ${end},
-          is_active = ${input.is_active ?? cat.is_active}
+          is_active = ${input.is_active ?? cat.is_active}, selection_mode = ${mode}
         WHERE id = ${id}
-        RETURNING *
       `;
+      if (mode === "seat" || cat.selection_mode === "seat") {
+        const synced = await resyncEventSeats(tx, cat.event_id);
+        if (!synced.ok) throw new SeatRollback(synced);
+      }
+      const [updated] = await tx<CategoryRow[]>`SELECT * FROM ticket_categories WHERE id = ${id}`;
       return ok(updated);
-    });
+    }));
   },
 
   // Toggle Aktif di tabel kategori. Kategori nonaktif disembunyikan dari pelanggan dan tidak bisa dipesan;
@@ -861,7 +876,10 @@ export const backofficeService = {
     await expireOrder(sql, id);
     const [order] = await selectOrders(actor, { id });
     const tickets = await sql<{ id: number; code: string; is_scanned: boolean; holder_name: string }[]>`
-      SELECT id, code, is_scanned, holder_name FROM tickets WHERE order_id = ${id} ORDER BY id
+      SELECT t.id, t.code, t.is_scanned, t.holder_name,
+             s.section_key AS seat_section, s.row_no AS seat_row, s.seat_no AS seat_number
+      FROM tickets t LEFT JOIN event_seats s ON s.id = t.seat_id
+      WHERE t.order_id = ${id} ORDER BY t.id
     `;
     return ok({ ...order, tickets });
   },
@@ -878,8 +896,15 @@ export const backofficeService = {
       if (order.status === "expired") return fail(409, "order has expired", "ORDER_EXPIRED");
       if (order.status !== "pending_payment") return fail(400, "order is not pending payment");
 
-      if (approve) await markOrderPaid(tx, order, { method: "manual" });
-      else await tx`UPDATE orders SET status = 'rejected' WHERE id = ${id}`;
+      if (approve) {
+        // kategori seat: hold kursi harus masih berlaku (sama dengan bayar oleh customer)
+        const seats = await seatHoldValid(tx, id);
+        if (!seats.ok) return seats;
+        await markOrderPaid(tx, order, { method: "manual" });
+      } else {
+        await tx`UPDATE orders SET status = 'rejected' WHERE id = ${id}`;
+        await releaseOrderSeats(tx, id);
+      }
       if (actor.role === "admin") await tx`UPDATE orders SET verified_by = ${actor.id}, verified_by_organizer = NULL WHERE id = ${id}`;
       else await tx`UPDATE orders SET verified_by = NULL, verified_by_organizer = ${actor.id} WHERE id = ${id}`;
       return ok(order);
@@ -899,8 +924,9 @@ export const backofficeService = {
       if (new Date() > new Date(event.date)) return fail(400, "event already ended, no refunds");
       await tx`UPDATE orders SET status = 'refunded' WHERE id = ${id}`;
       await tx`UPDATE ticket_categories SET sold = GREATEST(sold - ${order.quantity}, 0) WHERE id = ${order.ticket_category_id}`;
-      // tiket dihapus; manifest staff berikutnya tidak memuatnya lagi (scan -> TIDAK VALID)
+      // tiket dihapus; manifest staff berikutnya tidak memuatnya lagi (scan -> TIDAK VALID); kursi kembali tersedia
       await tx`DELETE FROM tickets WHERE order_id = ${id}`;
+      await unsellOrderSeats(tx, id);
       return ok({ message: "order refunded" });
     });
   },
@@ -919,8 +945,10 @@ export const backofficeService = {
 
     const [ticket] = await sql<(ScannedTicket & { is_scanned: boolean; ended: boolean; organizer_id: number; scanned_at: Date | null })[]>`
       SELECT t.id, t.code, t.order_id, t.is_scanned, t.scanned_at, e.id AS event_id, e.organizer_id, e.title, e.date, e.venue,
-             tc.name AS category_name, c.name AS owner_name, (e.date + interval '1 day' < now()) AS ended
+             tc.name AS category_name, c.name AS owner_name, (e.date + interval '1 day' < now()) AS ended,
+             t.holder_name, s.section_key AS seat_section, s.row_no AS seat_row, s.seat_no AS seat_number
       FROM tickets t
+      LEFT JOIN event_seats s ON s.id = t.seat_id
       JOIN orders o ON o.id = t.order_id
       JOIN events e ON e.id = o.event_id
       JOIN customers c ON c.id = t.owner_id
