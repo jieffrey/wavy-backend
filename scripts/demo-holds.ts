@@ -64,7 +64,7 @@ async function main() {
         const [order] = await tx<{ id: number; status: string; customer_id: number }[]>`
           SELECT o.id, o.status, o.customer_id FROM orders o JOIN customers c ON c.id = o.customer_id
           WHERE o.ticket_category_id = ${cat.id} AND c.email = ${d.buyer}
-            AND o.status IN ('pending_payment', 'expired', 'cancelled') AND o.refund_required_at IS NULL
+            AND o.status IN ('pending_payment', 'expired', 'cancelled') AND NOT EXISTS (SELECT 1 FROM payment_refunds r WHERE r.order_id = o.id)
             AND (SELECT array_agg(oh.seat_id ORDER BY oh.seat_id) FROM order_holders oh WHERE oh.order_id = o.id)
                 = (SELECT array_agg(x ORDER BY x) FROM unnest(${ids}::bigint[]) x)
           ORDER BY o.id DESC LIMIT 1

@@ -18,6 +18,7 @@ import {
   type SalesStatus,
 } from "../../utils/sales-status";
 import { officialOrganizerId } from "../../utils/official";
+import type { RefundReason } from "../payment/payment.service";
 import { releaseOrderSeats, resyncEventSeats, rollbackOnFail, seatHoldValid, SeatRollback, unsellOrderSeats } from "../venue/seat.service";
 import { parseTerms, termsToHtml, type TermsGroup } from "../../utils/terms";
 
@@ -259,7 +260,8 @@ const selectOrderRows = (actor: Actor, f: OrderFilters, limit?: number) => sql<O
 `;
 
 type RefundRequiredRow = {
-  id: number;
+  id: number; // payment_refunds.id
+  order_id: number;
   event_id: number;
   event_title: string;
   category_name: string | null;
@@ -269,9 +271,11 @@ type RefundRequiredRow = {
   email: string;
   phone: string;
   status: string;
-  refund_reason: "quota" | "seats" | "cancelled" | "rejected";
-  refund_required_at: Date;
-  payment_ref: string | null;
+  reason: RefundReason;
+  amount: string;
+  created_at: Date;
+  payment_ref: string;
+  transaction_id: string | null;
   payment_type: string | null;
 };
 
@@ -760,15 +764,15 @@ export const backofficeService = {
       FROM events e WHERE true ${scope}
     `;
     const recent_orders = await selectOrders(actor, { eventId: s.eventId, organizerId: s.organizerId }, 5);
-    // pembayaran masuk setelah order tidak berlaku & tiket tidak bisa diterbitkan: refund manual (migration 010)
+    // pembayaran Midtrans yang tidak bisa menerbitkan tiket (terlambat / ganda): refund manual (migration 011)
     const refunds_required = await sql<RefundRequiredRow[]>`
-      SELECT o.id, o.event_id, e.title AS event_title, tc.name AS category_name, o.quantity, o.total_price,
-             o.full_name, o.email, o.phone, o.status, o.refund_reason, o.refund_required_at,
-             o.payment_ref, o.payment_type
-      FROM orders o JOIN events e ON e.id = o.event_id
+      SELECT r.id, r.order_id, o.event_id, e.title AS event_title, tc.name AS category_name, o.quantity, o.total_price,
+             o.full_name, o.email, o.phone, o.status, r.reason, r.amount, r.created_at,
+             r.payment_ref, r.transaction_id, r.payment_type
+      FROM payment_refunds r JOIN orders o ON o.id = r.order_id JOIN events e ON e.id = o.event_id
       LEFT JOIN ticket_categories tc ON tc.id = o.ticket_category_id
-      WHERE o.refund_required_at IS NOT NULL AND o.refund_handled_at IS NULL ${scope}
-      ORDER BY o.refund_required_at
+      WHERE r.handled_at IS NULL ${scope}
+      ORDER BY r.created_at, r.id
     `;
 
     const sum = (key: "sold" | "pending" | "remaining") => per_category.reduce((n, c) => n + c[key], 0);
@@ -959,18 +963,23 @@ export const backofficeService = {
     });
   },
 
-  // Pembayaran terlambat yang perlu refund: admin / EO pemilik event menandai sudah dikembalikan (dengan catatan).
-  async refundHandled(actor: Actor, id: number, note: string) {
-    const access = await this.orderFor(actor, id);
+  // Pembayaran yang perlu refund (payment_refunds.id): admin / EO pemilik event menandai sudah dikembalikan.
+  // internal_note hanya untuk admin/EO; customer_message (opsional) tampil di halaman order customer.
+  async refundHandled(actor: Actor, refundId: number, input: { internal_note: string; customer_message: string }) {
+    if (!Number.isSafeInteger(refundId)) return fail(404, "refund not found");
+    const [refund] = await sql<{ order_id: number }[]>`SELECT order_id FROM payment_refunds WHERE id = ${refundId}`;
+    if (!refund) return fail(404, "refund not found");
+    const access = await this.orderFor(actor, refund.order_id);
     if (!access.ok) return access;
     const [row] = await sql<{ id: number }[]>`
-      UPDATE orders SET refund_handled_at = now(), refund_note = ${note},
-        refund_handled_by = ${actor.role === "admin" ? actor.id : null},
-        refund_handled_by_organizer = ${actor.role === "admin" ? null : actor.id}
-      WHERE id = ${id} AND refund_required_at IS NOT NULL AND refund_handled_at IS NULL
+      UPDATE payment_refunds SET handled_at = now(), internal_note = ${input.internal_note},
+        customer_message = ${input.customer_message},
+        handled_by = ${actor.role === "admin" ? actor.id : null},
+        handled_by_organizer = ${actor.role === "admin" ? null : actor.id}
+      WHERE id = ${refundId} AND handled_at IS NULL
       RETURNING id
     `;
-    if (!row) return fail(409, "order does not need a refund or was already handled", "REFUND_NOT_REQUIRED");
+    if (!row) return fail(409, "refund was already handled", "REFUND_NOT_REQUIRED");
     return ok({ message: "refund marked as handled" });
   },
 

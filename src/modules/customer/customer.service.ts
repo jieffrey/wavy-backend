@@ -46,6 +46,16 @@ type OrderViewRow = OrderRow & {
   banner_url: string | null;
   event_date: Date | null;
   venue: string | null;
+  refunds: CustomerRefund[];
+};
+/** Yang boleh dilihat customer dari payment_refunds (tanpa internal_note). */
+export type CustomerRefund = {
+  id: number;
+  reason: "quota" | "seats" | "cancelled" | "rejected" | "duplicate";
+  amount: number;
+  created_at: string;
+  handled_at: string | null;
+  customer_message: string;
 };
 type OrderInput = z.output<typeof createOrderSchema>;
 type ProfileInput = z.output<typeof profileSchema>;
@@ -112,9 +122,16 @@ type CheckoutProfile = {
   gender: string;
 };
 
-// LEFT JOIN: order lama tetap tampil walau event/kategorinya sudah tidak ada
+// LEFT JOIN: order lama tetap tampil walau event/kategorinya sudah tidak ada.
+// refunds: pembayaran yang perlu dikembalikan (migration 011) — internal_note TIDAK PERNAH ikut ke customer.
 const orderViewColumns = () => sql`
-  o.*, e.title AS event_title, tc.name AS category_name, e.poster_url, e.banner_url, e.date AS event_date, e.venue
+  o.*, e.title AS event_title, tc.name AS category_name, e.poster_url, e.banner_url, e.date AS event_date, e.venue,
+  COALESCE((
+    SELECT json_agg(json_build_object(
+             'id', r.id, 'reason', r.reason, 'amount', r.amount, 'created_at', r.created_at,
+             'handled_at', r.handled_at, 'customer_message', r.customer_message) ORDER BY r.id)
+    FROM payment_refunds r WHERE r.order_id = o.id
+  ), '[]'::json) AS refunds
 `;
 const orderViewFrom = () => sql`
   FROM orders o
