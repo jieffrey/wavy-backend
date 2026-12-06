@@ -53,7 +53,12 @@ export type ErrorCode =
   | "TICKET_REVOKED"
   | "LEGAL_LOCKED"
   | "LEGAL_NOT_PENDING"
-  | "INVALID_FILE";
+  | "INVALID_FILE"
+  | "SEAT_TAKEN"
+  | "SEAT_HOLD_EXPIRED"
+  | "SEATS_REQUIRED"
+  | "SEATS_SOLD"
+  | "NOT_SEAT_CATEGORY";
 
 export type Result<T> =
   | { ok: true; data: T }
