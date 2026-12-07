@@ -138,6 +138,59 @@ describe("satu alur masuk/daftar: email -> OTP -> isi nama", () => {
     await bad({ first_name: "A", avatar_url: "https://evil.example/a.jpg" }, "avatar_url");
   });
 
+  test("Profil per grup: simpan satu grup tidak mengubah nama; NIK hanya tersamar di respons", async () => {
+    const token = (await login(uniqEmail())).body.access_token;
+    await call("PATCH", "/me", token, { first_name: "Sari", last_name: "Dewi" });
+
+    const nik = await call("PATCH", "/me", token, { id_number: "3201 2345 6789 0001" });
+    expect(nik.status).toBe(200);
+    expect(nik.body).toMatchObject({ name: "Sari Dewi", first_name: "Sari", last_name: "Dewi", id_number_masked: "3201********0001" });
+    expect(nik.body.id_number).toBeUndefined();
+    expect((await call("GET", "/me", token)).body.id_number_masked).toBe("3201********0001");
+    // prefill checkout memakai NIK utuh yang sama
+    expect((await call("GET", "/me/checkout-profile", token)).body.id_number).toBe("3201234567890001");
+
+    const bad = await call("PATCH", "/me", token, { id_number: "12345" });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toMatchObject({ code: "VALIDATION_ERROR", field: "id_number" });
+
+    const cleared = await call("PATCH", "/me", token, { id_number: "" });
+    expect(cleared.body).toMatchObject({ id_number_masked: "", name: "Sari Dewi" });
+
+    const dob = await call("PATCH", "/me", token, { birth_date: "1999-05-04", gender: "P" });
+    expect(dob.body).toMatchObject({ name: "Sari Dewi", birth_date: "1999-05-04", gender: "P" });
+  });
+
+  test("Pengaturan: GET default, PATCH sebagian tersimpan, validasi", async () => {
+    const token = (await login(uniqEmail())).body.access_token;
+    const first = await call("GET", "/me/preferences", token);
+    expect(first.status).toBe(200);
+    expect(first.body).toEqual({
+      notify_wa_orders: true,
+      notify_wa_reminders: true,
+      notify_email_orders: true,
+      notify_email_reminders: true,
+      theme: "system",
+      locale: null,
+      sidebar: "panel",
+    });
+
+    const saved = await call("PATCH", "/me/preferences", token, { notify_email_reminders: false, theme: "dark", locale: "en" });
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({ notify_email_reminders: false, notify_wa_orders: true, theme: "dark", locale: "en", sidebar: "panel" });
+    expect((await call("GET", "/me/preferences", token)).body).toEqual(saved.body);
+
+    const rail = await call("PATCH", "/me/preferences", token, { sidebar: "rail" });
+    expect(rail.body).toMatchObject({ sidebar: "rail", theme: "dark", notify_email_reminders: false });
+
+    for (const body of [{}, { theme: "blue" }, { notify_wa_orders: "ya" }, { unknown: true }]) {
+      const res = await call("PATCH", "/me/preferences", token, body);
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe("VALIDATION_ERROR");
+    }
+    expect((await call("GET", "/me/preferences")).status).toBe(401);
+  });
+
   test("tanpa token -> 401; /auth/register sudah dihapus", async () => {
     expect((await call("GET", "/me")).status).toBe(401);
     expect((await call("PATCH", "/me", undefined, { name: "X Y" })).status).toBe(401);

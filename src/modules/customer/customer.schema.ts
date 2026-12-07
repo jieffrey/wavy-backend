@@ -92,7 +92,27 @@ export const profileSchema = z
       .nullable()
       .optional(),
   })
+  .extend({
+    // NIK (aturan sama dengan checkout); "" = hapus dari profil. Respons hanya memuat versi tersamar.
+    id_number: z.union([z.literal(""), nikField]).optional(),
+  })
   .superRefine((d, ctx) => {
-    if (d.name === undefined && d.first_name === undefined)
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["name"], message: "name or first_name is required" });
+    // simpan per grup di halaman Profil: cukup satu field; nama tidak wajib dikirim ulang
+    if (Object.values(d).every((v) => v === undefined))
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["name"], message: "at least one field is required" });
   });
+
+// PATCH /me/preferences — halaman Pengaturan. Field yang tidak dikirim tidak diubah.
+export const preferencesSchema = z
+  .object({
+    notify_wa_orders: z.boolean(),
+    notify_wa_reminders: z.boolean(),
+    notify_email_orders: z.boolean(),
+    notify_email_reminders: z.boolean(),
+    theme: z.enum(["light", "dark", "system"]),
+    locale: z.enum(["id", "en"]),
+    sidebar: z.enum(["panel", "rail"]),
+  })
+  .partial()
+  .strict()
+  .refine((d) => Object.keys(d).length > 0, { message: "at least one preference is required" });

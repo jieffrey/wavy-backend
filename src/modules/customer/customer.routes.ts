@@ -4,7 +4,7 @@ import type { AppEnv } from "../../middleware/auth.middleware";
 import { customerAuth } from "../../middleware/auth.middleware";
 import { errorBody, respond } from "../../types/result";
 import { uploadService } from "../upload/upload.service";
-import { createOrderSchema, profileSchema } from "./customer.schema";
+import { createOrderSchema, preferencesSchema, profileSchema } from "./customer.schema";
 import { customerController } from "./customer.controller";
 
 const customerRoutes = new Hono<AppEnv>();
@@ -54,6 +54,22 @@ customerRoutes.patch(
   customerController.updateProfile
 );
 customerRoutes.get("/me/level", customerAuth, customerController.level);
+// halaman Pengaturan: notifikasi (WA/email × pesanan/pengingat) dan tampilan (tema, bahasa, sidebar)
+customerRoutes.get("/me/preferences", customerAuth, customerController.preferences);
+customerRoutes.patch(
+  "/me/preferences",
+  customerAuth,
+  zValidator<typeof preferencesSchema, "json", AppEnv, string>("json", preferencesSchema, (result, c) => {
+    if (result.success) return;
+    const first = result.error.issues[0];
+    const field = first?.path.join(".");
+    return c.json(
+      errorBody(field ? `${field}: ${first.message}` : first?.message ?? "invalid request body", "VALIDATION_ERROR", field ? { field } : undefined),
+      400
+    );
+  }),
+  customerController.updatePreferences
+);
 // tanda tangan upload foto profil ke Cloudinary (file dikirim langsung dari browser; secret tetap di server)
 customerRoutes.post("/me/avatar/sign", customerAuth, (c) => respond(c)(uploadService.sign("avatar")));
 

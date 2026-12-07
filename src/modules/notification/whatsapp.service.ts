@@ -8,6 +8,7 @@ import { orderCreatedMessage, orderPaidMessage, type OrderMessageData } from "./
 
 // Notifikasi WhatsApp order. Aturan:
 //   - otomatis (order dibuat, lunas) hanya bila customer memilih "Ya" di checkout (orders.wa_consent)
+//     dan WA pesanan di Pengaturan menyala (customers.notify_wa_orders); kirim ulang manual tidak terpengaruh
 //   - tidak pernah melempar ke alur utama: hasil (sent/failed + error) dicatat di whatsapp_logs
 //   - pesan "lunas" dijadwalkan oleh markOrderPaid di dalam transaksi, tapi baru dikirim setelah order
 //     terlihat paid dari koneksi lain (= transaksi sudah commit); rollback -> tidak ada pesan
@@ -15,7 +16,15 @@ import { orderCreatedMessage, orderPaidMessage, type OrderMessageData } from "./
 export type WaTemplate = "order_created" | "order_paid" | "ticket_resend";
 export type WaLog = { id: number; template: WaTemplate; status: "sent" | "failed"; error: string; created_at: Date };
 
-type OrderMsgRow = OrderMessageData & { customer_id: number; phone: string; status: string; wa_consent: string; total_price: number };
+type OrderMsgRow = OrderMessageData & {
+  customer_id: number;
+  phone: string;
+  status: string;
+  wa_consent: string;
+  total_price: number;
+  /** Pengaturan > Notifikasi > WhatsApp pesanan (migration 014) */
+  notify_wa_orders: boolean;
+};
 
 const webUrl = () => (process.env.WEB_URL ?? "http://localhost:3000").replace(/\/+$/, "");
 
@@ -23,8 +32,9 @@ async function loadOrder(orderId: number): Promise<OrderMsgRow | null> {
   const [o] = await sql<OrderMsgRow[]>`
     SELECT o.id, o.customer_id, o.full_name, o.phone, o.status, o.wa_consent, o.quantity, o.total_price::float8 AS total_price,
            o.expires_at, COALESCE(e.title, '') AS event_title, e.date AS event_date, COALESCE(e.venue, '') AS venue,
-           COALESCE(tc.name, '') AS category_name
+           COALESCE(tc.name, '') AS category_name, COALESCE(cu.notify_wa_orders, true) AS notify_wa_orders
     FROM orders o
+    LEFT JOIN customers cu ON cu.id = o.customer_id
     LEFT JOIN events e ON e.id = o.event_id
     LEFT JOIN ticket_categories tc ON tc.id = o.ticket_category_id
     WHERE o.id = ${orderId}
@@ -89,7 +99,8 @@ export function queueOrderWhatsApp(orderId: number, template: "order_created" | 
         o = null;
       }
       if (!o) return; // transaksi pelunasan batal / belum commit
-      if (o.wa_consent !== "Ya") return; // customer memilih tidak menerima WA
+      if (o.wa_consent !== "Ya") return; // customer memilih tidak menerima WA di checkout
+      if (!o.notify_wa_orders) return; // atau mematikan WA pesanan di Pengaturan
       if (template === "order_created" && o.status !== "pending_payment") return;
       await send(o, template);
     } catch (e) {
