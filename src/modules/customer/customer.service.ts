@@ -11,6 +11,7 @@ import { maskNik, PRIVACY_VERSION, TERMS_VERSION, withMaskedNik } from "../../ut
 import { queueOrderWhatsApp, whatsappService } from "../notification/whatsapp.service";
 import { queueOrderEmail } from "../notification/email.service";
 import { attachHolds, claimHeldSeats, releaseOrderSeats, rollbackOnFail } from "../venue/seat.service";
+import { orderFees } from "../../utils/order-fees";
 
 type CategoryRow = CategoryWindow & {
   id: number;
@@ -38,6 +39,9 @@ type OrderRow = {
   birth_date?: Date | string | null;
   gender?: string | null;
   wa_consent?: string | null;
+  platform_fee?: string;
+  protection_fee?: string;
+  payment_channel?: string | null;
 };
 // order + info tampilan (judul event, kategori, poster) untuk riwayat & detail customer
 type OrderViewRow = OrderRow & {
@@ -147,7 +151,7 @@ type CheckoutProfile = {
 // LEFT JOIN: order lama tetap tampil walau event/kategorinya sudah tidak ada.
 // refunds: pembayaran yang perlu dikembalikan (migration 011) — internal_note TIDAK PERNAH ikut ke customer.
 const orderViewColumns = () => sql`
-  o.*, e.title AS event_title, tc.name AS category_name, e.poster_url, e.banner_url, e.date AS event_date, e.venue,
+  o.*, (o.total_price + o.platform_fee + o.protection_fee) AS grand_total, e.title AS event_title, tc.name AS category_name, e.poster_url, e.banner_url, e.date AS event_date, e.venue,
   COALESCE((
     SELECT json_agg(json_build_object(
              'id', r.id, 'reason', r.reason, 'amount', r.amount, 'created_at', r.created_at,
@@ -232,14 +236,18 @@ export const customerService = {
       }
 
       const total_price = Number(cat.price) * input.quantity;
+      // biaya platform + proteksi dihitung di server (klien hanya menampilkan pratinjau dengan konfigurasi yang sama)
+      const fees = orderFees(total_price, input.quantity, input.protection);
       // data pemesan sudah divalidasi & dinormalisasi (createOrderSchema): phone = 628xxxxxxxxx, NIK 16 digit
       const [order] = await tx<OrderRow[]>`
         INSERT INTO orders (customer_id, event_id, ticket_category_id, quantity, total_price, status, expires_at, created_at,
-                            full_name, email, phone, id_number, birth_date, gender, wa_consent)
+                            full_name, email, phone, id_number, birth_date, gender, wa_consent,
+                            platform_fee, protection_fee, payment_channel)
         VALUES (${customerId}, ${input.event_id}, ${cat.id}, ${input.quantity}, ${total_price}, 'pending_payment',
                 LEAST(now() + interval '15 minutes', COALESCE(${holdExpires}::timestamptz, 'infinity')), now(),
                 ${input.full_name}, ${input.email}, ${input.phone}, ${input.id_number},
-                ${input.birth_date}, ${input.gender}, ${input.wa_consent})
+                ${input.birth_date}, ${input.gender}, ${input.wa_consent},
+                ${fees.platform_fee}, ${fees.protection_fee}, ${input.payment_channel ?? null})
         RETURNING *
       `;
       for (const [i, h] of input.holders.entries()) {
@@ -264,6 +272,7 @@ export const customerService = {
       }
       return ok({
         ...withMaskedNik(order),
+        grand_total: fees.grand_total,
         holders: input.holders.map((h, i) => ({
           position: i + 1,
           full_name: h.full_name,

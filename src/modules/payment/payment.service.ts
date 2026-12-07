@@ -5,7 +5,8 @@ import { expireOrder } from "../../utils/order-expiry";
 import { markOrderPaid } from "../../utils/order-payment";
 import { seatHoldValid, seatsReclaimable } from "../venue/seat.service";
 import { remainingQuotaSql } from "../../utils/quota";
-import { paymentMode, type PaymentMode, type SimulatedMethod } from "../../utils/payment-mode";
+import { PAYMENT_CHANNELS, PAYMENT_CHANNEL_IDS, paymentMode, type PaymentChannel, type PaymentMode, type SimulatedMethod } from "../../utils/payment-mode";
+import { amountDue, feeConfig, type FeeConfig } from "../../utils/order-fees";
 import { midtrans, midtransConfig, midtransSignature, MidtransError, type MidtransStatus } from "./midtrans.client";
 
 type OrderRow = {
@@ -22,6 +23,9 @@ type OrderRow = {
   phone: string;
   payment_ref: string | null;
   payment_method: string | null;
+  platform_fee: string;
+  protection_fee: string;
+  payment_channel: string | null;
 };
 
 export type PaymentOutcome = "paid" | "expired" | "pending" | "ignored" | "refund_required";
@@ -162,8 +166,9 @@ async function flagRefund(tx: TransactionSql<any>, order: OrderRow, st: Midtrans
 
 export const paymentService = {
   // publik: klien memilih UI bayar (halaman simulasi atau Snap) sesuai mode backend
-  config(): Result<{ mode: PaymentMode; order_expiry_minutes: number }> {
-    return ok({ mode: paymentMode(), order_expiry_minutes: 15 });
+  // + biaya pembeli (pratinjau checkout memakai rumus yang sama, utils/order-fees.ts) dan kanal Snap yang bisa dipilih
+  config(): Result<{ mode: PaymentMode; order_expiry_minutes: number; fees: FeeConfig; payment_channels: PaymentChannel[] }> {
+    return ok({ mode: paymentMode(), order_expiry_minutes: 15, fees: feeConfig(), payment_channels: PAYMENT_CHANNEL_IDS });
   },
 
   // PAYMENT_MODE=simulation: customer menekan "Bayar sekarang" di halaman bayar Wavy.
@@ -202,9 +207,13 @@ export const paymentService = {
     try {
       const snap = await midtrans.createSnapTransaction({
         orderId: ref,
-        grossAmount: Math.round(Number(order.total_price)),
+        // harga tiket + biaya platform + proteksi (sama dengan Grand Total di checkout)
+        grossAmount: amountDue(order),
         expiryMinutes: minutes,
         customer: { first_name: order.full_name, email: order.email, phone: order.phone },
+        enabledPayments: order.payment_channel && order.payment_channel in PAYMENT_CHANNELS
+          ? PAYMENT_CHANNELS[order.payment_channel as PaymentChannel]
+          : undefined,
       });
       // payment_ref = percobaan terakhir; status order hanya diubah oleh notifikasi / cek status
       await sql`UPDATE orders SET payment_ref = ${ref} WHERE id = ${order.id} AND status = 'pending_payment'`;

@@ -24,6 +24,7 @@ describe("skema v2", () => {
     // semua file di db/migrations tercatat, berurutan (tidak menulis ulang daftar tiap ada migration baru)
     expect(files).toEqual(listMigrations().map((m) => m.file));
     expect(files).toContain("014_customer_preferences.sql");
+    expect(files).toContain("013_order_fees_payment_channel.sql");
   });
 
   test("FK komposit: order dengan kategori milik event lain ditolak database", async () => {
