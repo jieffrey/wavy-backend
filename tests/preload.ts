@@ -34,6 +34,14 @@ process.env.JWT_SECRET ??= "wavy-test-secret";
   process.env.TICKET_SIGNING_KID = "test";
 }
 
+// .env asli berisi SMTP sungguhan: test tidak boleh mengirim email. Default mailer = sukses tanpa kirim;
+// file test yang perlu memeriksa email mengganti mailer.send sendiri. Job pengingat tidak dijalankan di test.
+process.env.REMINDER_JOB = "off";
+{
+  const { mailer } = await import("../src/utils/email");
+  mailer.send = async () => ({ logged: false });
+}
+
 // import setelah env di-override supaya client.ts membaca URL test
 const { sql } = await import("../src/db/client");
 const { migrate } = await import("../src/db/migrate");

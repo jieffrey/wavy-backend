@@ -1,7 +1,7 @@
 import { sql } from "../../db/client";
 import { ok, fail, type Result } from "../../types/result";
 import type { z } from "zod";
-import type { createOrderSchema, profileSchema } from "./customer.schema";
+import type { createOrderSchema, preferencesSchema, profileSchema } from "./customer.schema";
 import { expireByCategory, expireByCustomer, expireOrder } from "../../utils/order-expiry";
 import { midtrans, midtransConfig, MidtransError } from "../payment/midtrans.client";
 import { applyMidtransStatus, isSettled } from "../payment/payment.service";
@@ -9,6 +9,7 @@ import { remainingQuotaSql } from "../../utils/quota";
 import { categoryStatus, salesError, salesStatus, type CategoryWindow, type SalesWindow } from "../../utils/sales-status";
 import { maskNik, PRIVACY_VERSION, TERMS_VERSION, withMaskedNik } from "../../utils/buyer-data";
 import { queueOrderWhatsApp, whatsappService } from "../notification/whatsapp.service";
+import { queueOrderEmail } from "../notification/email.service";
 import { attachHolds, claimHeldSeats, releaseOrderSeats, rollbackOnFail } from "../venue/seat.service";
 
 type CategoryRow = CategoryWindow & {
@@ -59,6 +60,21 @@ export type CustomerRefund = {
 };
 type OrderInput = z.output<typeof createOrderSchema>;
 type ProfileInput = z.output<typeof profileSchema>;
+type PreferencesInput = z.output<typeof preferencesSchema>;
+/** Halaman Pengaturan (migration 014). */
+export type Preferences = {
+  notify_wa_orders: boolean;
+  notify_wa_reminders: boolean;
+  notify_email_orders: boolean;
+  notify_email_reminders: boolean;
+  theme: "light" | "dark" | "system";
+  locale: "id" | "en" | null;
+  sidebar: "panel" | "rail";
+};
+const preferenceColumns = () => sql`
+  notify_wa_orders, notify_wa_reminders, notify_email_orders, notify_email_reminders,
+  pref_theme AS theme, pref_locale AS locale, pref_sidebar AS sidebar
+`;
 type ProfileRow = {
   id: number;
   email: string;
@@ -70,10 +86,16 @@ type ProfileRow = {
   birth_date: string | null;
   gender: "L" | "P" | null;
   avatar_url: string | null;
+  /** NIK utuh; tidak pernah dikirim (profileOf menggantinya dengan versi tersamar) */
+  id_number: string;
 };
-type Profile = ProfileRow & { needs_name: boolean };
+type Profile = Omit<ProfileRow, "id_number"> & { id_number_masked: string; needs_name: boolean };
 
-const profileOf = (c: ProfileRow): Profile => ({ ...c, needs_name: !c.name?.trim() });
+const profileOf = ({ id_number, ...c }: ProfileRow): Profile => ({
+  ...c,
+  id_number_masked: maskNik(id_number),
+  needs_name: !c.name?.trim(),
+});
 // Tanggal lahir & jenis kelamin yang belum diisi di profil diambil dari pesanan terakhir akun ini
 // (form checkout menanyakan keduanya), supaya form Informasi Personal langsung terisi.
 // Nilai profil tetap diutamakan; fallback baru tersimpan ke profil saat pengguna menekan Simpan.
@@ -94,7 +116,7 @@ const profileColumns = () => sql`
      WHERE o.customer_id = customers.id AND o.gender IN ('L', 'P')
      ORDER BY o.created_at DESC LIMIT 1)
   ) AS gender,
-  avatar_url
+  avatar_url, id_number
 `;
 
 // nama lengkap -> depan (kata pertama) + belakang (sisanya); sama dengan backfill di migration 003
@@ -146,7 +168,10 @@ export const customerService = {
   async createOrder(customerId: number, input: OrderInput): Promise<Result<OrderRow>> {
     const result = await this.reserveOrder(customerId, input);
     // WA instruksi bayar + batas waktu (bila customer memilih Ya); tidak menunda respons & tidak bisa menggagalkan order
-    if (result.ok) queueOrderWhatsApp(result.data.id, "order_created");
+    if (result.ok) {
+      queueOrderWhatsApp(result.data.id, "order_created");
+      queueOrderEmail(result.data.id, { template: "order_created" });
+    }
     return result;
   },
 
@@ -360,31 +385,55 @@ export const customerService = {
   },
 
   async updateProfile(customerId: number, input: ProfileInput): Promise<Result<Profile>> {
-    // first_name dikirim (form Informasi Personal) -> nama lengkap = depan + belakang; kalau hanya name (langkah OTP) -> dipecah
-    let first: string;
-    let last: string | null;
+    // first_name dikirim (form nama) -> nama lengkap = depan + belakang; hanya name (langkah OTP) -> dipecah;
+    // tidak ada keduanya (simpan grup lain di halaman Profil) -> nama tidak berubah
+    let names: { name: string; first: string; last: string | null } | null = null;
     if (input.first_name !== undefined) {
-      first = input.first_name;
-      last = input.last_name?.trim() || null;
-    } else {
-      ({ first, last } = splitName(input.name!));
+      const first = input.first_name;
+      const last = input.last_name?.trim() || null;
+      names = { name: last ? `${first} ${last}` : first, first, last };
+    } else if (input.name !== undefined) {
+      const { first, last } = splitName(input.name);
+      names = { name: last ? `${first} ${last}` : first, first, last };
     }
-    const name = last ? `${first} ${last}` : first;
     const keep = <T>(v: T | undefined, column: string) => (v === undefined ? sql(column) : v);
     const [c] = await sql<ProfileRow[]>`
       UPDATE customers SET
-        name = ${name},
-        first_name = ${first},
-        last_name = ${last},
+        name = ${names ? names.name : sql("name")},
+        first_name = ${names ? names.first : sql("first_name")},
+        last_name = ${names ? names.last : sql("last_name")},
         phone = ${keep(input.phone, "phone")},
         birth_date = ${keep(input.birth_date, "birth_date")},
         gender = ${keep(input.gender, "gender")},
-        avatar_url = ${keep(input.avatar_url, "avatar_url")}
+        avatar_url = ${keep(input.avatar_url, "avatar_url")},
+        id_number = ${keep(input.id_number, "id_number")}
       WHERE id = ${customerId}
       RETURNING ${profileColumns()}
     `;
     if (!c) return fail(404, "customer not found");
     return ok(profileOf(c));
+  },
+
+  async preferences(customerId: number): Promise<Result<Preferences>> {
+    const [p] = await sql<Preferences[]>`SELECT ${preferenceColumns()} FROM customers WHERE id = ${customerId}`;
+    return p ? ok(p) : fail(404, "customer not found");
+  },
+
+  async updatePreferences(customerId: number, input: PreferencesInput): Promise<Result<Preferences>> {
+    const keep = <T>(v: T | undefined, column: string) => (v === undefined ? sql(column) : v);
+    const [p] = await sql<Preferences[]>`
+      UPDATE customers SET
+        notify_wa_orders = ${keep(input.notify_wa_orders, "notify_wa_orders")},
+        notify_wa_reminders = ${keep(input.notify_wa_reminders, "notify_wa_reminders")},
+        notify_email_orders = ${keep(input.notify_email_orders, "notify_email_orders")},
+        notify_email_reminders = ${keep(input.notify_email_reminders, "notify_email_reminders")},
+        pref_theme = ${keep(input.theme, "pref_theme")},
+        pref_locale = ${keep(input.locale, "pref_locale")},
+        pref_sidebar = ${keep(input.sidebar, "pref_sidebar")}
+      WHERE id = ${customerId}
+      RETURNING ${preferenceColumns()}
+    `;
+    return p ? ok(p) : fail(404, "customer not found");
   },
 
   async level(customerId: number) {

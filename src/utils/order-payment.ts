@@ -1,6 +1,7 @@
 import type { TransactionSql } from "postgres";
 import { newTicketCode, signQr } from "./ticket-signing";
 import { queueOrderWhatsApp } from "../modules/notification/whatsapp.service";
+import { queueOrderEmail } from "../modules/notification/email.service";
 import { sellOrderSeats } from "../modules/venue/seat.service";
 
 type PayableOrder = {
@@ -61,5 +62,6 @@ export async function markOrderPaid(tx: TransactionSql<any>, order: PayableOrder
   `;
   // WA e-ticket: dikirim setelah transaksi ini commit; gagal kirim hanya dicatat (whatsapp_logs), tidak membatalkan pelunasan
   queueOrderWhatsApp(order.id, "order_paid");
+  queueOrderEmail(order.id, { template: "order_paid" });
   return true;
 }

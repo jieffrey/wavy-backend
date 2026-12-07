@@ -3,7 +3,7 @@ import type { z } from "zod";
 import type { AppEnv } from "../../middleware/auth.middleware";
 import { respond, validBody } from "../../types/result";
 import { customerService } from "./customer.service";
-import { createOrderSchema, profileSchema } from "./customer.schema";
+import { createOrderSchema, preferencesSchema, profileSchema } from "./customer.schema";
 
 export const customerController = {
   createOrder: async (c: Context<AppEnv>) => {
@@ -29,4 +29,11 @@ export const customerController = {
   },
 
   level: async (c: Context<AppEnv>) => respond(c)(await customerService.level(c.get("customerId"))),
+
+  preferences: async (c: Context<AppEnv>) => respond(c)(await customerService.preferences(c.get("customerId"))),
+
+  updatePreferences: async (c: Context<AppEnv>) => {
+    const body = validBody<z.output<typeof preferencesSchema>>(c);
+    return respond(c)(await customerService.updatePreferences(c.get("customerId"), body));
+  },
 };

@@ -6,6 +6,7 @@ import type { BackstageActor } from "../../middleware/auth.middleware";
 import type { eventSchema, ticketCategorySchema, artistSchema, termsSchema } from "./backoffice.schema";
 import { verifyQr } from "../../utils/ticket-signing";
 import { notificationService } from "../notification/notification.service";
+import { queueOrderEmail } from "../notification/email.service";
 import { expireAll, expireByCategory, expireByEvent, expireOrder } from "../../utils/order-expiry";
 import { withMaskedNik } from "../../utils/buyer-data";
 import { markOrderPaid } from "../../utils/order-payment";
@@ -948,7 +949,7 @@ export const backofficeService = {
   async refundOrder(actor: Actor, id: number) {
     const access = await this.orderFor(actor, id);
     if (!access.ok) return access;
-    return sql.begin(async (tx): Promise<Result<{ message: string }>> => {
+    const result = await sql.begin(async (tx): Promise<Result<{ message: string }>> => {
       const [order] = await tx<OrderRow[]>`SELECT * FROM orders WHERE id = ${id} FOR UPDATE`;
       if (!order) return fail(404, "order not found");
       if (order.status !== "paid") return fail(400, "only paid orders can be refunded");
@@ -961,6 +962,9 @@ export const backofficeService = {
       await unsellOrderSeats(tx, id);
       return ok({ message: "order refunded" });
     });
+    // email setelah commit; gagal kirim tidak memengaruhi refund (dicatat di email_logs)
+    if (result.ok) queueOrderEmail(id, { template: "refund_processed" });
+    return result;
   },
 
   // Pembayaran yang perlu refund (payment_refunds.id): admin / EO pemilik event menandai sudah dikembalikan.
@@ -980,6 +984,7 @@ export const backofficeService = {
       RETURNING id
     `;
     if (!row) return fail(409, "refund was already handled", "REFUND_NOT_REQUIRED");
+    queueOrderEmail(refund.order_id, { template: "refund_processed", refundId });
     return ok({ message: "refund marked as handled" });
   },
 
