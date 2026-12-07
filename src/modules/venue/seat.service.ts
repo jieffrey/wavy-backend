@@ -222,6 +222,23 @@ export const seatService = {
     });
   },
 
+  /**
+   * GET /concerts/:id/seats/status — kursi tidak tersedia di SEMUA section kursi bernomor sekaligus
+   * ([section, baris, kursi]); dipakai tampilan stadion supaya kursi tiap section terlihat tanpa satu request per section.
+   */
+  async statusAll(eventId: number) {
+    const rows = await sql<{ section_key: string; row_no: number; seat_no: number; sold: boolean }[]>`
+      SELECT s.section_key, s.row_no, s.seat_no, (s.status = 'sold') AS sold
+      FROM event_seats s
+      WHERE s.event_id = ${eventId}
+        AND (s.status = 'sold' OR EXISTS (SELECT 1 FROM seat_holds h WHERE h.seat_id = s.id AND h.expires_at > now()))
+      ORDER BY s.section_key, s.row_no, s.seat_no
+    `;
+    const pick = (sold: boolean) =>
+      rows.filter((r) => r.sold === sold).map((r) => [r.section_key, r.row_no, r.seat_no] as [string, number, number]);
+    return ok({ sold: pick(true), held: pick(false) });
+  },
+
   myHold: async (customerId: number, eventId: number) => ok(await holdView(sql, eventId, customerId)),
 
   /**
