@@ -146,6 +146,7 @@ const EVENTS: EventSeed[] = [
       { name: "Festival Hari-H", price: 400_000, quota: 100, benefits: "Dijual mendekati hari-H", start: at(20, 10), end: at(29, 23) },
       { name: "Tribun Atas", price: 200_000, quota: 12, benefits: "Tribun atas, pandangan penuh ke panggung" },
       { name: "Kursi Tengah", price: 600_000, quota: 1, benefits: "Kursi bernomor di tribun bawah tengah, hadap panggung", mode: "seat" },
+      { name: "VIP Floor Kursi", price: 1_200_000, quota: 1, benefits: "Kursi bernomor di floor depan panggung", mode: "seat" },
     ],
     orders: [
       { category: "Tribun Atas", quantity: 4, buyer: 0, status: "paid" },
@@ -160,10 +161,16 @@ const EVENTS: EventSeed[] = [
       { category: "Kursi Tengah", quantity: 4, buyer: 0, status: "paid", seats: [["A10", 1, 10], ["A10", 1, 11], ["A10", 1, 12], ["A10", 1, 13]] },
       { category: "Kursi Tengah", quantity: 2, buyer: 1, status: "paid", seats: [["A11", 3, 8], ["A11", 3, 9]] },
       { category: "Kursi Tengah", quantity: 2, buyer: 2, status: "pending_payment", seats: [["A10", 2, 11], ["A10", 2, 12]] },
+      { category: "Kursi Tengah", quantity: 4, buyer: 1, status: "paid", seats: [["A9", 3, 4], ["A9", 3, 5], ["A9", 3, 6], ["A9", 3, 7]] },
+      { category: "Kursi Tengah", quantity: 2, buyer: 2, status: "paid", seats: [["A12", 5, 9], ["A12", 5, 10]] },
+      // kursi bernomor di floor (VIP Floor Kursi): pemilihan per kursi juga di blok floor
+      { category: "VIP Floor Kursi", quantity: 4, buyer: 0, status: "paid", seats: [["VIP-1", 1, 5], ["VIP-1", 1, 6], ["VIP-1", 1, 7], ["VIP-1", 1, 8]] },
+      { category: "VIP Floor Kursi", quantity: 2, buyer: 2, status: "paid", seats: [["VIP-2", 2, 10], ["VIP-2", 2, 11]] },
     ],
     staff: [0, 1],
     // semua status section: tersedia (Reguler), hampir habis (Tribun Atas), periode lewat (Presale),
-    // belum dibuka (Festival Hari-H), nonaktif (VIP -> redup)
+    // belum dibuka (Festival Hari-H); campuran kategori section + kursi bernomor (Kursi Tengah di tribun,
+    // VIP Floor Kursi di floor). VIP (nonaktif) tidak dipetakan.
     venue3d: {
       template: "stadium-outdoor",
       sections: [
@@ -172,7 +179,7 @@ const EVENTS: EventSeed[] = [
         ...tierRange("A", 13, 20, "Reguler"),
         ...tierRange("B", 1, 12, "Tribun Atas"),
         ...tierRange("B", 13, 24, "Presale"),
-        ["VIP-1", "VIP"], ["VIP-2", "VIP"],
+        ["VIP-1", "VIP Floor Kursi"], ["VIP-2", "VIP Floor Kursi"],
         ["FES-1", "Festival Hari-H"], ["FES-2", "Festival Hari-H"], ["FES-3", "Festival Hari-H"],
       ],
     },
