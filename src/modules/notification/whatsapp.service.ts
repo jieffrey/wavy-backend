@@ -1,6 +1,7 @@
 import { sql } from "../../db/client";
 import { fail, ok, type Result } from "../../types/result";
 import { WA_NUMBER } from "../../utils/buyer-data";
+import { effectiveWaOrders } from "../../utils/notify-prefs";
 import { paymentMode } from "../../utils/payment-mode";
 import { rateLimit } from "../../utils/rate-limit";
 import { whatsapp } from "./whatsapp.provider";
@@ -8,7 +9,7 @@ import { orderCreatedMessage, orderPaidMessage, type OrderMessageData } from "./
 
 // Notifikasi WhatsApp order. Aturan:
 //   - otomatis (order dibuat, lunas) hanya bila customer memilih "Ya" di checkout (orders.wa_consent)
-//     dan WA pesanan di Pengaturan menyala (customers.notify_wa_orders); kirim ulang manual tidak terpengaruh
+//     dan WA pesanan di Pengaturan menyala (customers.notify_wa_orders, nilai efektif utils/notify-prefs.ts); kirim ulang manual tidak terpengaruh
 //   - tidak pernah melempar ke alur utama: hasil (sent/failed + error) dicatat di whatsapp_logs
 //   - pesan "lunas" dijadwalkan oleh markOrderPaid di dalam transaksi, tapi baru dikirim setelah order
 //     terlihat paid dari koneksi lain (= transaksi sudah commit); rollback -> tidak ada pesan
@@ -33,7 +34,7 @@ async function loadOrder(orderId: number): Promise<OrderMsgRow | null> {
     SELECT o.id, o.customer_id, o.full_name, o.phone, o.status, o.wa_consent, o.quantity,
            (o.total_price + o.platform_fee + o.protection_fee)::float8 AS total_price, -- yang dibayar customer (migration 013)
            o.expires_at, COALESCE(e.title, '') AS event_title, e.date AS event_date, COALESCE(e.venue, '') AS venue,
-           COALESCE(tc.name, '') AS category_name, COALESCE(cu.notify_wa_orders, true) AS notify_wa_orders
+           COALESCE(tc.name, '') AS category_name, ${effectiveWaOrders("cu")} AS notify_wa_orders
     FROM orders o
     LEFT JOIN customers cu ON cu.id = o.customer_id
     LEFT JOIN events e ON e.id = o.event_id

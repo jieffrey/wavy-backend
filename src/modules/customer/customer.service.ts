@@ -10,6 +10,7 @@ import { categoryStatus, salesError, salesStatus, type CategoryWindow, type Sale
 import { maskNik, PRIVACY_VERSION, TERMS_VERSION, withMaskedNik } from "../../utils/buyer-data";
 import { queueOrderWhatsApp, whatsappService } from "../notification/whatsapp.service";
 import { queueOrderEmail } from "../notification/email.service";
+import { effectiveWaOrders, effectiveWaReminders } from "../../utils/notify-prefs";
 import { attachHolds, claimHeldSeats, releaseOrderSeats, rollbackOnFail } from "../venue/seat.service";
 import { orderFees } from "../../utils/order-fees";
 
@@ -65,7 +66,7 @@ export type CustomerRefund = {
 type OrderInput = z.output<typeof createOrderSchema>;
 type ProfileInput = z.output<typeof profileSchema>;
 type PreferencesInput = z.output<typeof preferencesSchema>;
-/** Halaman Pengaturan (migration 014). */
+/** Halaman Pengaturan (migration 014; default WA mengikuti persetujuan checkout, migration 016). */
 export type Preferences = {
   notify_wa_orders: boolean;
   notify_wa_reminders: boolean;
@@ -75,8 +76,10 @@ export type Preferences = {
   locale: "id" | "en" | null;
   sidebar: "panel" | "rail";
 };
+// WA: nilai efektif (utils/notify-prefs.ts) — belum pernah diubah = ikut wa_consent di checkout
 const preferenceColumns = () => sql`
-  notify_wa_orders, notify_wa_reminders, notify_email_orders, notify_email_reminders,
+  ${effectiveWaOrders("customers")} AS notify_wa_orders, ${effectiveWaReminders("customers")} AS notify_wa_reminders,
+  notify_email_orders, notify_email_reminders,
   pref_theme AS theme, pref_locale AS locale, pref_sidebar AS sidebar
 `;
 type ProfileRow = {

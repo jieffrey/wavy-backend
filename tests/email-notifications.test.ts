@@ -203,11 +203,12 @@ describe("mailer tanpa SMTP", () => {
 
 describe("pengingat event H-1", () => {
   // event yang mulai `hours` jam lagi + satu customer pemilik tiket lunas (1 order, `qty` tiket)
-  async function paidTicket(hours: number, qty = 2) {
+  // waConsent: pilihan WA di checkout — menentukan default WA pengingat selama customer belum mengubahnya (016)
+  async function paidTicket(hours: number, qty = 2, waConsent: "Ya" | "Tidak" = "Ya") {
     const ev = await createEventWithCategory({ quota: 10 });
     const cust = await createCustomer();
     await sql`UPDATE customers SET name = 'Rina', phone = '6281299990000' WHERE id = ${cust.id}`;
-    const res = await call("POST", "/orders", cust.token, orderBody(ev.eventId, ev.categoryId, qty));
+    const res = await call("POST", "/orders", cust.token, { ...orderBody(ev.eventId, ev.categoryId, qty), wa_consent: waConsent });
     expect(res.status).toBe(201);
     await pay({ id: res.body.id, cust });
     await sql`UPDATE events SET date = now() + make_interval(hours => ${hours}) WHERE id = ${ev.eventId}`;
@@ -256,6 +257,27 @@ describe("pengingat event H-1", () => {
     expect(await reminders(b.eventId)).toEqual([]);
     expect((await sentTo(b.eventId).wa()).length).toBe(0);
     expect((await sentTo(b.eventId).email()).length).toBe(0);
+  });
+
+  test("WA pengingat default: belum pernah setuju WA -> hanya email; toggle dinyalakan sendiri -> WA ikut; dimatikan walau setuju -> tanpa WA", async () => {
+    const never = await paidTicket(4, 1, "Tidak");
+    const optedIn = await paidTicket(4, 1, "Tidak");
+    expect((await call("PATCH", "/me/preferences", optedIn.cust.token, { notify_wa_reminders: true })).status).toBe(200);
+    const optedOut = await paidTicket(4, 1, "Ya");
+    expect((await call("PATCH", "/me/preferences", optedOut.cust.token, { notify_wa_reminders: false })).status).toBe(200);
+    // pernah setuju di checkout lain (event berbeda) -> default nyala untuk event ini juga
+    const elsewhere = await paidTicket(4, 1, "Tidak");
+    const ev2 = await createEventWithCategory({ quota: 10 });
+    const yes = await call("POST", "/orders", elsewhere.cust.token, { ...orderBody(ev2.eventId, ev2.categoryId), wa_consent: "Ya" });
+    expect(yes.status).toBe(201);
+    await runEventReminders();
+    const channels = async (e: { eventId: number }) => (await reminders(e.eventId)).map((r) => r.channel);
+    expect(await channels(never)).toEqual(["email"]);
+    expect((await sentTo(never.eventId).wa()).length).toBe(0);
+    expect(await channels(optedIn)).toEqual(["email", "whatsapp"]);
+    expect((await sentTo(optedIn.eventId).wa()).length).toBe(1);
+    expect(await channels(optedOut)).toEqual(["email"]);
+    expect(await channels(elsewhere)).toEqual(["email", "whatsapp"]);
   });
 
   test("di luar jendela 24 jam, event lewat, draft, tiket sudah dipindai, order refund -> tidak diingatkan", async () => {

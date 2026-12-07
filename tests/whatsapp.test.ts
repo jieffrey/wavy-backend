@@ -104,6 +104,17 @@ describe("WA otomatis", () => {
     expect(sent).toHaveLength(1);
   });
 
+  test("WA pesanan dinyalakan sendiri di Pengaturan tetap butuh Ya di checkout order itu", async () => {
+    const ev = await createEventWithCategory({ quota: 10 });
+    const cust = await createCustomer();
+    expect((await call("PATCH", "/me/preferences", cust.token, { notify_wa_orders: true })).status).toBe(200);
+    const res = await call("POST", "/orders", cust.token, { ...orderBody(ev.eventId, ev.categoryId, 1), wa_consent: "Tidak" });
+    expect(res.status).toBe(201);
+    await call("POST", `/payments/${res.body.id}/simulate`, cust.token, {});
+    await flushWhatsApp();
+    expect(sent).toHaveLength(0);
+  });
+
   test("gateway gagal / melempar -> order & pembayaran tetap sukses, status failed + error dicatat", async () => {
     failWith = "device disconnected";
     const o = await order("Ya");
