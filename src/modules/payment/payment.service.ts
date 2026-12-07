@@ -7,7 +7,10 @@ import { seatHoldValid, seatsReclaimable } from "../venue/seat.service";
 import { remainingQuotaSql } from "../../utils/quota";
 import { PAYMENT_CHANNELS, PAYMENT_CHANNEL_IDS, paymentMode, type PaymentChannel, type PaymentMode, type SimulatedMethod } from "../../utils/payment-mode";
 import { amountDue, feeConfig, type FeeConfig } from "../../utils/order-fees";
-import { midtrans, midtransConfig, midtransSignature, MidtransError, type MidtransStatus } from "./midtrans.client";
+import {
+  isAccessDenied, isCoreChannel, midtrans, midtransConfig, midtransSignature, MidtransError,
+  type ChargeInstructions, type MidtransStatus,
+} from "./midtrans.client";
 
 type OrderRow = {
   id: number;
@@ -26,7 +29,25 @@ type OrderRow = {
   platform_fee: string;
   protection_fee: string;
   payment_channel: string | null;
+  payment_details: PaymentDetails | null;
 };
+
+/** orders.payment_details (migration 017): instruksi transaksi Midtrans terakhir (= payment_ref). */
+export type PaymentDetails =
+  | ({ kind: "core"; channel: string; ref: string } & ChargeInstructions)
+  | { kind: "snap"; channel: string | null; ref: string; token: string; redirect_url: string };
+
+export type PayResult = {
+  ref: string;
+  details: PaymentDetails;
+  /** kompatibel dengan klien lama (popup Snap); hanya ada untuk transaksi Snap */
+  token?: string;
+  redirect_url?: string;
+};
+
+const webUrl = () => (process.env.WEB_URL ?? "http://localhost:3000").replace(/\/+$/, "");
+const payResult = (d: PaymentDetails): PayResult =>
+  d.kind === "snap" ? { ref: d.ref, details: d, token: d.token, redirect_url: d.redirect_url } : { ref: d.ref, details: d };
 
 export type PaymentOutcome = "paid" | "expired" | "pending" | "ignored" | "refund_required";
 export type RefundReason = "quota" | "seats" | "cancelled" | "rejected" | "duplicate" | "after_refund";
@@ -191,37 +212,78 @@ export const paymentService = {
     });
   },
 
-  async pay(customerId: number, id: number): Promise<Result<{ token: string; redirect_url: string }>> {
+  /**
+   * Buat (atau pakai ulang) transaksi Midtrans untuk order pending.
+   *   - qris / bca_va / gopay: Core API /v2/charge -> QR / nomor VA / deeplink asli ditampilkan di halaman bayar Wavy.
+   *     Akun tanpa akses Core API (401/403) -> otomatis Snap untuk kanal yang sama.
+   *   - kartu & kanal lain: Snap (redirect_url halaman Midtrans, kembali ke halaman bayar Wavy lewat callbacks.finish).
+   * Idempoten: transaksi yang masih berlaku (payment_details.ref = payment_ref) dikembalikan lagi, jadi refresh,
+   * klik ganda, atau dua tab tidak membuat transaksi kedua. Baris order dikunci (FOR UPDATE) selama transaksi dibuat.
+   */
+  async pay(customerId: number, id: number): Promise<Result<PayResult>> {
     if (!midtransConfig().configured) return fail(503, "payment gateway is not configured", "PAYMENT_NOT_CONFIGURED");
+    if (!Number.isSafeInteger(id)) return fail(404, "order not found");
 
     await expireOrder(sql, id);
-    const [order] = await sql<OrderRow[]>`SELECT * FROM orders WHERE id = ${id} AND customer_id = ${customerId}`;
-    if (!order) return fail(404, "order not found");
-    if (order.status === "expired") return fail(409, "order has expired", "ORDER_EXPIRED");
-    if (order.status !== "pending_payment") return fail(409, "order is not pending payment", "ORDER_NOT_PENDING");
-
-    const minutes = Math.floor((new Date(order.expires_at).getTime() - Date.now()) / 60000);
-    if (minutes < 1) return fail(409, "order has expired", "ORDER_EXPIRED");
-
-    const ref = paymentRef(order.id);
     try {
-      const snap = await midtrans.createSnapTransaction({
-        orderId: ref,
-        // harga tiket + biaya platform + proteksi (sama dengan Grand Total di checkout)
-        grossAmount: amountDue(order),
-        expiryMinutes: minutes,
-        customer: { first_name: order.full_name, email: order.email, phone: order.phone },
-        enabledPayments: order.payment_channel && order.payment_channel in PAYMENT_CHANNELS
-          ? PAYMENT_CHANNELS[order.payment_channel as PaymentChannel]
-          : undefined,
+      return await sql.begin(async (tx): Promise<Result<PayResult>> => {
+        const [order] = await tx<OrderRow[]>`SELECT * FROM orders WHERE id = ${id} AND customer_id = ${customerId} FOR UPDATE`;
+        if (!order) return fail(404, "order not found");
+        if (order.status === "expired") return fail(409, "order has expired", "ORDER_EXPIRED");
+        if (order.status !== "pending_payment") return fail(409, "order is not pending payment", "ORDER_NOT_PENDING");
+
+        const minutes = Math.floor((new Date(order.expires_at).getTime() - Date.now()) / 60000);
+        if (minutes < 1) return fail(409, "order has expired", "ORDER_EXPIRED");
+
+        const existing = order.payment_details;
+        if (existing && order.payment_ref && existing.ref === order.payment_ref) return ok(payResult(existing));
+
+        const ref = paymentRef(order.id);
+        const channel = order.payment_channel;
+        const common = {
+          orderId: ref,
+          // harga tiket + biaya platform + proteksi (sama dengan Grand Total di checkout)
+          grossAmount: amountDue(order),
+          expiryMinutes: minutes,
+          customer: { first_name: order.full_name, email: order.email, phone: order.phone },
+        };
+        const backToWavy = `${webUrl()}/orders/${order.id}/pay`;
+
+        let details: PaymentDetails | null = null;
+        if (isCoreChannel(channel)) {
+          try {
+            const charged = await midtrans.charge({ ...common, channel, callbackUrl: backToWavy });
+            details = { kind: "core", channel, ref, ...charged };
+          } catch (err) {
+            if (!isAccessDenied(err)) throw err;
+          }
+        }
+        if (!details) {
+          const snap = await midtrans.createSnapTransaction({
+            ...common,
+            enabledPayments: channel && channel in PAYMENT_CHANNELS ? PAYMENT_CHANNELS[channel as PaymentChannel] : undefined,
+            finishUrl: backToWavy,
+          });
+          details = { kind: "snap", channel, ref, token: snap.token, redirect_url: snap.redirect_url };
+        }
+        // payment_ref = percobaan terakhir; status order hanya diubah oleh notifikasi / cek status
+        await tx`UPDATE orders SET payment_ref = ${ref}, payment_details = ${tx.json(details as never)} WHERE id = ${order.id}`;
+        return ok(payResult(details));
       });
-      // payment_ref = percobaan terakhir; status order hanya diubah oleh notifikasi / cek status
-      await sql`UPDATE orders SET payment_ref = ${ref} WHERE id = ${order.id} AND status = 'pending_payment'`;
-      return ok(snap);
     } catch (err) {
       if (err instanceof MidtransError) return fail(502, err.message, "PAYMENT_GATEWAY_ERROR");
       throw err;
     }
+  },
+
+  /** Instruksi bayar yang tersimpan + status order, tanpa membuat transaksi (halaman konfirmasi / instruksi). */
+  async details(customerId: number, id: number): Promise<Result<{ status: string; expires_at: Date | null; details: PaymentDetails | null }>> {
+    if (!Number.isSafeInteger(id)) return fail(404, "order not found");
+    await expireOrder(sql, id);
+    const [order] = await sql<OrderRow[]>`SELECT * FROM orders WHERE id = ${id} AND customer_id = ${customerId}`;
+    if (!order) return fail(404, "order not found");
+    const current = order.payment_details && order.payment_details.ref === order.payment_ref ? order.payment_details : null;
+    return ok({ status: order.status, expires_at: order.expires_at, details: current });
   },
 
   async notification(body: Partial<MidtransStatus>): Promise<Result<{ outcome: PaymentOutcome }>> {

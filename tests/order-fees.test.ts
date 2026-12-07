@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { midtrans, type SnapRequest } from "../src/modules/payment/midtrans.client";
+import { midtrans, MidtransError, type ChargeRequest, type SnapRequest } from "../src/modules/payment/midtrans.client";
 import { orderFees } from "../src/utils/order-fees";
 import { call, createCustomer, createEventWithCategory, orderBody, sql } from "./helpers";
 
@@ -8,7 +8,13 @@ import { call, createCustomer, createEventWithCategory, orderBody, sql } from ".
 
 const original = { ...midtrans };
 let lastSnap: SnapRequest | null = null;
+let lastCharge: ChargeRequest | null = null;
 beforeAll(() => {
+  // akun tanpa akses Core API (seperti sandbox Wavy saat ini): QRIS jatuh ke Snap dengan kanal yang sama
+  midtrans.charge = async (req) => {
+    lastCharge = req;
+    throw new MidtransError("charge 403", 403);
+  };
   process.env.MIDTRANS_SERVER_KEY = "SB-Mid-server-test-key";
   midtrans.createSnapTransaction = async (req) => {
     lastSnap = req;
@@ -23,6 +29,7 @@ afterEach(() => {
   delete process.env.PLATFORM_FEE_PERCENT;
   delete process.env.PROTECTION_FEE_PER_TICKET;
   lastSnap = null;
+  lastCharge = null;
 });
 
 describe("rumus biaya", () => {
@@ -62,6 +69,7 @@ describe("POST /orders + bayar", () => {
 
     const pay = await call("POST", `/orders/${res.body.id}/pay`, customer.token);
     expect(pay.status).toBe(200);
+    expect(lastCharge?.grossAmount).toBe(220000);
     expect(lastSnap?.grossAmount).toBe(220000);
     expect(lastSnap?.enabledPayments).toEqual(["other_qris", "qris"]);
 

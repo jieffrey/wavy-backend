@@ -1,11 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { call, createCustomer, createEventWithCategory, insertPendingOrder, orderStatus, sql } from "./helpers";
-import { midtrans, midtransSignature, type MidtransStatus } from "../src/modules/payment/midtrans.client";
+import { midtrans, midtransSignature, MidtransError, type ChargeRequest, type MidtransStatus } from "../src/modules/payment/midtrans.client";
 
 // Midtrans di-mock: tidak ada request jaringan ke sandbox.
 const SERVER_KEY = "SB-Mid-server-test-key";
 const original = { ...midtrans };
-let snapCalls: { orderId: string; grossAmount: number; expiryMinutes: number }[] = [];
+let snapCalls: { orderId: string; grossAmount: number; expiryMinutes: number; enabledPayments?: readonly string[]; finishUrl?: string }[] = [];
+let chargeCalls: ChargeRequest[] = [];
+// null = charge berhasil; angka = Midtrans menolak dengan HTTP itu
+let chargeFails: number | null = null;
 let statusReply: MidtransStatus | null = null;
 
 beforeAll(() => {
@@ -15,6 +18,15 @@ beforeAll(() => {
     return { token: `tok-${req.orderId}`, redirect_url: `https://app.sandbox.midtrans.com/snap/v4/redirection/${req.orderId}` };
   };
   midtrans.getStatus = async () => statusReply;
+  midtrans.charge = async (req) => {
+    chargeCalls.push(req);
+    if (chargeFails) throw new MidtransError(`charge ${chargeFails}`, chargeFails);
+    const base = { transaction_id: `trx-${req.orderId}`, transaction_status: "pending", expiry_time: "2026-12-07 20:00:00",
+      qr_string: null, qr_url: null, deeplink_url: null, va_number: null, bank: null };
+    if (req.channel === "qris") return { ...base, qr_string: "00020101021226620014COM.GO-JEK.WWW", qr_url: `https://api.sandbox.midtrans.com/v2/qris/trx-${req.orderId}/qr-code` };
+    if (req.channel === "bca_va") return { ...base, va_number: "12345678901", bank: "bca" };
+    return { ...base, qr_url: `https://api.sandbox.midtrans.com/v2/gopay/trx-${req.orderId}/qr-code`, deeplink_url: "https://simulator.sandbox.midtrans.com/gopay/ui/checkout" };
+  };
 });
 
 afterAll(() => {
@@ -24,6 +36,8 @@ afterAll(() => {
 
 beforeEach(() => {
   snapCalls = [];
+  chargeCalls = [];
+  chargeFails = null;
   statusReply = null;
 });
 
@@ -56,19 +70,102 @@ async function payRef(o: Awaited<ReturnType<typeof pendingOrder>>) {
 }
 
 describe("POST /orders/:id/pay", () => {
-  test("membuat transaksi Snap dengan order_id unik per percobaan dan gross_amount = total_price", async () => {
+  test("membuat transaksi Snap (gross_amount = total, expiry = sisa waktu order); panggilan ulang memakai transaksi yang sama", async () => {
     const o = await pendingOrder(2, 15);
     const a = await call("POST", `/orders/${o.id}/pay`, o.cust.token);
     const b = await call("POST", `/orders/${o.id}/pay`, o.cust.token);
     expect(a.status).toBe(200);
     expect(a.body.token).toStartWith("tok-");
     expect(a.body.redirect_url).toContain("sandbox");
-    expect(snapCalls).toHaveLength(2);
-    expect(snapCalls[0].orderId).not.toBe(snapCalls[1].orderId);
+    expect(a.body.details.kind).toBe("snap");
+    // refresh / klik ganda tidak membuat transaksi kedua
+    expect(snapCalls).toHaveLength(1);
+    expect(b.status).toBe(200);
+    expect(b.body.ref).toBe(a.body.ref);
     expect(snapCalls[0].grossAmount).toBe(200000);
     expect(snapCalls[0].expiryMinutes).toBeGreaterThanOrEqual(13);
     expect(snapCalls[0].expiryMinutes).toBeLessThanOrEqual(15);
-    expect(b.status).toBe(200);
+    expect(snapCalls[0].finishUrl).toEndWith(`/orders/${o.id}/pay`);
+  });
+
+  test("dua klik bersamaan tetap satu transaksi (row lock)", async () => {
+    const o = await pendingOrder(1);
+    const [a, b] = await Promise.all([
+      call("POST", `/orders/${o.id}/pay`, o.cust.token),
+      call("POST", `/orders/${o.id}/pay`, o.cust.token),
+    ]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+    expect(a.body.ref).toBe(b.body.ref);
+    expect(snapCalls).toHaveLength(1);
+  });
+
+  test("QRIS lewat Core API: QR asli dari Midtrans disimpan dan dikembalikan lagi tanpa charge kedua", async () => {
+    const o = await pendingOrder(1);
+    await sql`UPDATE orders SET payment_channel = 'qris' WHERE id = ${o.id}`;
+    const a = await call("POST", `/orders/${o.id}/pay`, o.cust.token);
+    expect(a.status).toBe(200);
+    expect(a.body.details).toMatchObject({ kind: "core", channel: "qris", transaction_id: `trx-${a.body.ref}` });
+    expect(a.body.details.qr_string).toStartWith("000201");
+    expect(a.body.token).toBeUndefined();
+    expect(chargeCalls).toHaveLength(1);
+    expect(chargeCalls[0]).toMatchObject({ channel: "qris", grossAmount: 100000 });
+    expect(snapCalls).toHaveLength(0);
+
+    const d = await call("GET", `/orders/${o.id}/payment`, o.cust.token);
+    expect(d.status).toBe(200);
+    expect(d.body.status).toBe("pending_payment");
+    expect(d.body.details.qr_string).toBe(a.body.details.qr_string);
+    await call("POST", `/orders/${o.id}/pay`, o.cust.token);
+    expect(chargeCalls).toHaveLength(1);
+  });
+
+  test("BCA VA dan GoPay lewat Core API: nomor VA / deeplink dari respons Midtrans", async () => {
+    const va = await pendingOrder(1);
+    await sql`UPDATE orders SET payment_channel = 'bca_va' WHERE id = ${va.id}`;
+    const a = await call("POST", `/orders/${va.id}/pay`, va.cust.token);
+    expect(a.body.details).toMatchObject({ kind: "core", channel: "bca_va", va_number: "12345678901", bank: "bca" });
+
+    const gp = await pendingOrder(1);
+    await sql`UPDATE orders SET payment_channel = 'gopay' WHERE id = ${gp.id}`;
+    const b = await call("POST", `/orders/${gp.id}/pay`, gp.cust.token);
+    expect(b.body.details).toMatchObject({ kind: "core", channel: "gopay" });
+    expect(b.body.details.deeplink_url).toContain("gopay");
+    expect(chargeCalls.find((c) => c.channel === "gopay")?.callbackUrl).toEndWith(`/orders/${gp.id}/pay`);
+  });
+
+  test("akun tanpa akses Core API (403) -> Snap untuk kanal yang sama", async () => {
+    const o = await pendingOrder(1);
+    await sql`UPDATE orders SET payment_channel = 'qris' WHERE id = ${o.id}`;
+    chargeFails = 403;
+    const a = await call("POST", `/orders/${o.id}/pay`, o.cust.token);
+    expect(a.status).toBe(200);
+    expect(a.body.details.kind).toBe("snap");
+    expect(snapCalls[0].enabledPayments).toEqual(["other_qris", "qris"]);
+  });
+
+  test("kartu kredit selalu Snap; galat Core API selain akses -> 502 tanpa menyimpan apa pun", async () => {
+    const card = await pendingOrder(1);
+    await sql`UPDATE orders SET payment_channel = 'credit_card' WHERE id = ${card.id}`;
+    const a = await call("POST", `/orders/${card.id}/pay`, card.cust.token);
+    expect(a.body.details.kind).toBe("snap");
+    expect(chargeCalls).toHaveLength(0);
+
+    const o = await pendingOrder(1);
+    await sql`UPDATE orders SET payment_channel = 'bca_va' WHERE id = ${o.id}`;
+    chargeFails = 500;
+    const b = await call("POST", `/orders/${o.id}/pay`, o.cust.token);
+    expect(b.status).toBe(502);
+    expect(b.body.error.code).toBe("PAYMENT_GATEWAY_ERROR");
+    const [row] = await sql<{ payment_ref: string | null; payment_details: unknown }[]>`SELECT payment_ref, payment_details FROM orders WHERE id = ${o.id}`;
+    expect(row).toEqual({ payment_ref: null, payment_details: null });
+  });
+
+  test("GET /orders/:id/payment: order orang lain 404, belum ada transaksi -> details null", async () => {
+    const o = await pendingOrder(1);
+    const other = await createCustomer();
+    expect((await call("GET", `/orders/${o.id}/payment`, other.token)).status).toBe(404);
+    const d = await call("GET", `/orders/${o.id}/payment`, o.cust.token);
+    expect(d.body).toMatchObject({ status: "pending_payment", details: null });
   });
 
   test("tolak order yang sudah expired", async () => {
@@ -178,7 +275,8 @@ describe("POST /payments/midtrans/notification", () => {
   test("cancel/deny dari percobaan lama tidak membatalkan percobaan baru", async () => {
     const o = await pendingOrder(1);
     const oldRef = await payRef(o);
-    await payRef(o);
+    // percobaan yang lebih baru (mis. data sebelum migration 017 yang membuat transaksi baru per klik)
+    await sql`UPDATE orders SET payment_ref = ${`WAVY-${o.id}-newer`}, payment_details = NULL WHERE id = ${o.id}`;
     const res = await call("POST", "/payments/midtrans/notification", undefined, notif(oldRef, "cancel"));
     expect(res.body.outcome).toBe("pending");
     expect(await orderStatus(o.id)).toBe("pending_payment");
