@@ -41,6 +41,7 @@ type OrderRow = {
   wa_consent?: string | null;
   platform_fee?: string;
   protection_fee?: string;
+  protection_package?: string | null;
   payment_channel?: string | null;
 };
 // order + info tampilan (judul event, kategori, poster) untuk riwayat & detail customer
@@ -237,17 +238,20 @@ export const customerService = {
 
       const total_price = Number(cat.price) * input.quantity;
       // biaya platform + proteksi dihitung di server (klien hanya menampilkan pratinjau dengan konfigurasi yang sama)
-      const fees = orderFees(total_price, input.quantity, input.protection);
+      const protectionPackage = input.protection_package ?? (input.protection ? "pasti" : null);
+      const fees = orderFees(total_price, input.quantity, protectionPackage);
+      // paket hanya dicatat bila benar-benar ditagih (proteksi dimatikan lewat konfigurasi = tanpa paket)
+      const savedPackage = fees.protection_fee > 0 ? protectionPackage : null;
       // data pemesan sudah divalidasi & dinormalisasi (createOrderSchema): phone = 628xxxxxxxxx, NIK 16 digit
       const [order] = await tx<OrderRow[]>`
         INSERT INTO orders (customer_id, event_id, ticket_category_id, quantity, total_price, status, expires_at, created_at,
                             full_name, email, phone, id_number, birth_date, gender, wa_consent,
-                            platform_fee, protection_fee, payment_channel)
+                            platform_fee, protection_fee, protection_package, payment_channel)
         VALUES (${customerId}, ${input.event_id}, ${cat.id}, ${input.quantity}, ${total_price}, 'pending_payment',
                 LEAST(now() + interval '15 minutes', COALESCE(${holdExpires}::timestamptz, 'infinity')), now(),
                 ${input.full_name}, ${input.email}, ${input.phone}, ${input.id_number},
                 ${input.birth_date}, ${input.gender}, ${input.wa_consent},
-                ${fees.platform_fee}, ${fees.protection_fee}, ${input.payment_channel ?? null})
+                ${fees.platform_fee}, ${fees.protection_fee}, ${savedPackage}, ${input.payment_channel ?? null})
         RETURNING *
       `;
       for (const [i, h] of input.holders.entries()) {

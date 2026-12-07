@@ -27,12 +27,12 @@ afterEach(() => {
 
 describe("rumus biaya", () => {
   test("persen dibulatkan ke Rupiah, proteksi per tiket", () => {
-    expect(orderFees(140000, 4, true, { platform_fee_percent: 10.89, protection_fee_per_ticket: 5000 })).toEqual({
+    expect(orderFees(140000, 4, "pasti", { platform_fee_percent: 10.89, protection_fee_per_ticket: 5000, protection_packages: [{ id: "pasti", price_per_ticket: 5000 }] })).toEqual({
       platform_fee: 15246,
       protection_fee: 20000,
       grand_total: 175246,
     });
-    expect(orderFees(140000, 4, false, { platform_fee_percent: 0, protection_fee_per_ticket: 5000 })).toEqual({
+    expect(orderFees(140000, 4, null, { platform_fee_percent: 0, protection_fee_per_ticket: 5000, protection_packages: [{ id: "pasti", price_per_ticket: 5000 }] })).toEqual({
       platform_fee: 0,
       protection_fee: 0,
       grand_total: 140000,
@@ -90,7 +90,53 @@ describe("POST /orders + bayar", () => {
   test("GET /payments/config mengirim konfigurasi biaya & kanal", async () => {
     process.env.PLATFORM_FEE_PERCENT = "2.5";
     const res = await call("GET", "/payments/config");
-    expect(res.body.fees).toEqual({ platform_fee_percent: 2.5, protection_fee_per_ticket: 5000 });
+    expect(res.body.fees).toEqual({
+      platform_fee_percent: 2.5,
+      protection_fee_per_ticket: 5000,
+      protection_packages: [
+        { id: "pasti", price_per_ticket: 5000 },
+        { id: "aman", price_per_ticket: 10000 },
+        { id: "tenang", price_per_ticket: 20000 },
+      ],
+    });
     expect(res.body.payment_channels).toContain("credit_card");
+  });
+});
+
+describe("paket proteksi (migration 018)", () => {
+  test("aman / tenang ditagih sesuai paket per tiket dan paketnya tercatat di order", async () => {
+    for (const [pkg, price] of [["aman", 10000], ["tenang", 20000]] as const) {
+      const { eventId, categoryId } = await createEventWithCategory();
+      const customer = await createCustomer();
+      const res = await call("POST", "/orders", customer.token, { ...orderBody(eventId, categoryId, 2), protection_package: pkg });
+      expect(res.status).toBe(201);
+      const [row] = await sql<{ protection_fee: string; protection_package: string }[]>`
+        SELECT protection_fee, protection_package FROM orders WHERE id = ${res.body.id}`;
+      expect(Number(row.protection_fee)).toBe(price * 2);
+      expect(row.protection_package).toBe(pkg);
+    }
+  });
+
+  test("protection: true tanpa paket (klien lama) = Paket Proteksi Pasti; tanpa proteksi = NULL", async () => {
+    const { eventId, categoryId } = await createEventWithCategory();
+    const customer = await createCustomer();
+    const a = await call("POST", "/orders", customer.token, { ...orderBody(eventId, categoryId, 1), protection: true });
+    const b = await call("POST", "/orders", customer.token, orderBody(eventId, categoryId, 1));
+    const rows = await sql<{ id: number; protection_fee: string; protection_package: string | null }[]>`
+      SELECT id, protection_fee, protection_package FROM orders WHERE id IN (${a.body.id}, ${b.body.id}) ORDER BY id`;
+    expect(rows.map((r) => [Number(r.protection_fee), r.protection_package])).toEqual([[5000, "pasti"], [0, null]]);
+  });
+
+  test("paket tidak dikenal -> 400; proteksi dimatikan (PROTECTION_FEE_PER_TICKET=0) -> tanpa biaya & paket", async () => {
+    const { eventId, categoryId } = await createEventWithCategory();
+    const customer = await createCustomer();
+    const bad = await call("POST", "/orders", customer.token, { ...orderBody(eventId, categoryId, 1), protection_package: "emas" });
+    expect(bad.status).toBe(400);
+    process.env.PROTECTION_FEE_PER_TICKET = "0";
+    const off = await call("POST", "/orders", customer.token, { ...orderBody(eventId, categoryId, 1), protection_package: "tenang" });
+    expect(off.status).toBe(201);
+    const [row] = await sql<{ protection_fee: string; protection_package: string | null }[]>`
+      SELECT protection_fee, protection_package FROM orders WHERE id = ${off.body.id}`;
+    expect([Number(row.protection_fee), row.protection_package]).toEqual([0, null]);
   });
 });
