@@ -3,10 +3,12 @@ import { normalizeWaNumber, WA_NUMBER } from "../../utils/buyer-data";
 import { sendLoggedEmail } from "./email.service";
 import { eventReminderEmail, eventReminderWhatsApp, type ReminderData } from "./email.templates";
 import { whatsapp } from "./whatsapp.provider";
+import { effectiveWaReminders } from "../../utils/notify-prefs";
 
 // Pengingat H-1: untuk setiap event yang mulai dalam 24 jam ke depan, kirim WA dan/atau email ke pemilik tiket aktif
 // (order lunas, tiket belum dipindai; pemilik = tickets.owner_id, jadi tiket yang ditransfer ikut penerima baru).
 // Saluran mengikuti Pengaturan customer: notify_wa_reminders / notify_email_reminders (migration 014).
+// WA belum pernah diubah customer = nyala hanya bila pernah setuju WA di checkout (migration 016, utils/notify-prefs.ts).
 //
 // Idempotensi (migration 015, event_reminders): sebelum mengirim, job mengklaim baris (event, customer, saluran).
 //   - baris belum ada            -> dibuat 'sending', lalu dikirim
@@ -47,7 +49,7 @@ async function recipients(now: Date): Promise<Recipient[]> {
              WHERE o2.customer_id = c.id AND o2.event_id = e.id AND o2.phone <> ''
              ORDER BY o2.created_at DESC LIMIT 1
            ), '') AS phone,
-           count(t.id)::int AS tickets, c.notify_wa_reminders, c.notify_email_reminders
+           count(t.id)::int AS tickets, ${effectiveWaReminders("c")} AS notify_wa_reminders, c.notify_email_reminders
     FROM tickets t
     JOIN orders o ON o.id = t.order_id AND o.status = 'paid'
     JOIN events e ON e.id = o.event_id
@@ -55,7 +57,7 @@ async function recipients(now: Date): Promise<Recipient[]> {
     WHERE t.is_scanned = false
       AND e.status <> 'draft'
       AND e.date > ${now} AND e.date <= ${until}
-      AND (c.notify_wa_reminders OR c.notify_email_reminders)
+      AND (${effectiveWaReminders("c")} OR c.notify_email_reminders)
     GROUP BY e.id, c.id
     ORDER BY e.date, e.id, c.id
   `;

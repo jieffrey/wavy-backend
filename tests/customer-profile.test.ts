@@ -11,7 +11,7 @@ mock.module("../src/utils/email", () => ({
   },
 }));
 
-const { call, sql } = await import("./helpers");
+const { call, createCustomer, createEventWithCategory, orderBody, sql } = await import("./helpers");
 
 const uniqEmail = () => `otp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@test.local`;
 
@@ -165,9 +165,10 @@ describe("satu alur masuk/daftar: email -> OTP -> isi nama", () => {
     const token = (await login(uniqEmail())).body.access_token;
     const first = await call("GET", "/me/preferences", token);
     expect(first.status).toBe(200);
+    // akun baru belum pernah setuju WA di checkout -> WA mati, email nyala
     expect(first.body).toEqual({
-      notify_wa_orders: true,
-      notify_wa_reminders: true,
+      notify_wa_orders: false,
+      notify_wa_reminders: false,
       notify_email_orders: true,
       notify_email_reminders: true,
       theme: "system",
@@ -177,7 +178,7 @@ describe("satu alur masuk/daftar: email -> OTP -> isi nama", () => {
 
     const saved = await call("PATCH", "/me/preferences", token, { notify_email_reminders: false, theme: "dark", locale: "en" });
     expect(saved.status).toBe(200);
-    expect(saved.body).toMatchObject({ notify_email_reminders: false, notify_wa_orders: true, theme: "dark", locale: "en", sidebar: "panel" });
+    expect(saved.body).toMatchObject({ notify_email_reminders: false, notify_wa_orders: false, theme: "dark", locale: "en", sidebar: "panel" });
     expect((await call("GET", "/me/preferences", token)).body).toEqual(saved.body);
 
     const rail = await call("PATCH", "/me/preferences", token, { sidebar: "rail" });
@@ -189,6 +190,67 @@ describe("satu alur masuk/daftar: email -> OTP -> isi nama", () => {
       expect(res.body.error.code).toBe("VALIDATION_ERROR");
     }
     expect((await call("GET", "/me/preferences")).status).toBe(401);
+  });
+
+  describe("default WhatsApp mengikuti persetujuan WA di checkout (migration 016)", () => {
+    const waPrefs = async (token: string) => {
+      const { notify_wa_orders, notify_wa_reminders, notify_email_orders, notify_email_reminders } = (
+        await call("GET", "/me/preferences", token)
+      ).body;
+      return { notify_wa_orders, notify_wa_reminders, notify_email_orders, notify_email_reminders };
+    };
+    const checkout = async (token: string, wa_consent: "Ya" | "Tidak") => {
+      const ev = await createEventWithCategory({ quota: 10 });
+      expect((await call("POST", "/orders", token, { ...orderBody(ev.eventId, ev.categoryId), wa_consent })).status).toBe(201);
+    };
+    const off = { notify_wa_orders: false, notify_wa_reminders: false, notify_email_orders: true, notify_email_reminders: true };
+    const on = { ...off, notify_wa_orders: true, notify_wa_reminders: true };
+
+    test("belum pernah setuju -> mati; checkout Tidak tetap mati; sekali Ya (checkout mana pun) -> nyala", async () => {
+      const { token } = await createCustomer();
+      expect(await waPrefs(token)).toEqual(off);
+      await checkout(token, "Tidak");
+      expect(await waPrefs(token)).toEqual(off);
+      await checkout(token, "Ya");
+      expect(await waPrefs(token)).toEqual(on);
+      // checkout berikutnya memilih Tidak tidak mencabut default dari persetujuan sebelumnya
+      await checkout(token, "Tidak");
+      expect(await waPrefs(token)).toEqual(on);
+    });
+
+    test("toggle yang diubah customer selalu dipakai, apa pun persetujuan checkout-nya", async () => {
+      const agreed = await createCustomer();
+      await checkout(agreed.token, "Ya");
+      const saved = await call("PATCH", "/me/preferences", agreed.token, { notify_wa_orders: false });
+      expect(saved.body).toMatchObject({ notify_wa_orders: false, notify_wa_reminders: true });
+      await checkout(agreed.token, "Ya");
+      expect(await waPrefs(agreed.token)).toEqual({ ...on, notify_wa_orders: false });
+
+      const never = await createCustomer();
+      const onAnyway = await call("PATCH", "/me/preferences", never.token, { notify_wa_reminders: true });
+      expect(onAnyway.body).toMatchObject({ notify_wa_orders: false, notify_wa_reminders: true });
+      // menyimpan preferensi lain tidak "membekukan" toggle WA yang belum pernah diubah
+      await call("PATCH", "/me/preferences", never.token, { theme: "dark" });
+      await checkout(never.token, "Ya");
+      expect(await waPrefs(never.token)).toEqual(on);
+      const [row] = await sql<{ notify_wa_orders: boolean | null; notify_wa_reminders: boolean | null }[]>`
+        SELECT notify_wa_orders, notify_wa_reminders FROM customers WHERE id = ${never.id}
+      `;
+      expect(row).toEqual({ notify_wa_orders: null, notify_wa_reminders: true });
+    });
+
+    test("migration 016: kolom WA boleh NULL tanpa default (NULL = belum pernah diubah); email tetap NOT NULL DEFAULT true", async () => {
+      const cols = await sql<{ column_name: string; is_nullable: string; column_default: string | null }[]>`
+        SELECT column_name, is_nullable, column_default FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'customers' AND column_name LIKE 'notify_%' ORDER BY column_name
+      `;
+      expect(cols.map((c) => ({ ...c }))).toEqual([
+        { column_name: "notify_email_orders", is_nullable: "NO", column_default: "true" },
+        { column_name: "notify_email_reminders", is_nullable: "NO", column_default: "true" },
+        { column_name: "notify_wa_orders", is_nullable: "YES", column_default: null },
+        { column_name: "notify_wa_reminders", is_nullable: "YES", column_default: null },
+      ]);
+    });
   });
 
   test("tanpa token -> 401; /auth/register sudah dihapus", async () => {
