@@ -21,7 +21,8 @@ const webUrl = () => (process.env.WEB_URL ?? "http://localhost:3000").replace(/\
 
 async function loadOrder(orderId: number): Promise<OrderMsgRow | null> {
   const [o] = await sql<OrderMsgRow[]>`
-    SELECT o.id, o.customer_id, o.full_name, o.phone, o.status, o.wa_consent, o.quantity, o.total_price::float8 AS total_price,
+    SELECT o.id, o.customer_id, o.full_name, o.phone, o.status, o.wa_consent, o.quantity,
+           (o.total_price + o.platform_fee + o.protection_fee)::float8 AS total_price, -- yang dibayar customer (migration 013)
            o.expires_at, COALESCE(e.title, '') AS event_title, e.date AS event_date, COALESCE(e.venue, '') AS venue,
            COALESCE(tc.name, '') AS category_name
     FROM orders o

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { birthDateField, emailField, fullNameField, nikField, waNumberField } from "../../utils/buyer-data";
+import { PAYMENT_CHANNEL_IDS } from "../../utils/payment-mode";
 
 export const MAX_TICKETS_PER_ORDER = 4;
 
@@ -30,6 +31,12 @@ export const createOrderSchema = z
     agree_terms: z.literal(true, { errorMap: () => ({ message: "terms must be accepted" }) }),
     agree_data: z.literal(true, { errorMap: () => ({ message: "data processing must be accepted" }) }),
     save_to_profile: z.boolean().optional().default(false),
+    // Paket Proteksi Wavy (opsional, biaya per tiket dari PROTECTION_FEE_PER_TICKET; utils/order-fees.ts)
+    protection: z.boolean().optional().default(false),
+    // kanal Midtrans Snap pilihan customer (enabled_payments saat bayar); kosong = semua kanal
+    payment_channel: z
+      .enum(PAYMENT_CHANNEL_IDS, { errorMap: () => ({ message: "payment_channel is not supported" }) })
+      .optional(),
     // kategori bertipe seat: kursi yang sedang ditahan (POST /concerts/:id/seats/hold); pemegang ke-n = kursi ke-n
     seats: z
       .array(

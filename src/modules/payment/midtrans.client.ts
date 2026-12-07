@@ -19,6 +19,8 @@ export type SnapRequest = {
   grossAmount: number;
   expiryMinutes: number;
   customer: { first_name: string; email: string; phone: string };
+  /** kanal Snap yang dibuka (orders.payment_channel); kosong = semua kanal aktif di akun Midtrans */
+  enabledPayments?: readonly string[];
 };
 
 export const midtransConfig = () => {
@@ -58,6 +60,7 @@ export const midtrans = {
         transaction_details: { order_id: req.orderId, gross_amount: req.grossAmount },
         customer_details: req.customer,
         expiry: { start_time: snapTime(new Date()), unit: "minute", duration: req.expiryMinutes },
+        ...(req.enabledPayments?.length ? { enabled_payments: req.enabledPayments } : {}),
       }),
     });
     const json = (await res.json().catch(() => ({}))) as { token?: string; redirect_url?: string; error_messages?: string[] };
