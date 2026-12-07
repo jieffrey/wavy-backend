@@ -19,6 +19,11 @@ export function createPaymentRoutes(mode: PaymentMode = paymentMode()) {
     respond(c)(await paymentService.pay(c.get("customerId"), Number(c.req.param("id"))))
   );
 
+  // Instruksi bayar tersimpan (QR / VA / link Midtrans) + status order; tidak membuat transaksi
+  paymentRoutes.get("/orders/:id/payment", customerAuth, async (c) =>
+    respond(c)(await paymentService.details(c.get("customerId"), Number(c.req.param("id"))))
+  );
+
   // Cek status ke Midtrans (GET /v2/{order_id}/status): dipanggil klien saat customer kembali ke halaman
   // order, karena webhook tidak sampai ke localhost.
   paymentRoutes.get("/orders/:id/payment-status", customerAuth, async (c) =>
