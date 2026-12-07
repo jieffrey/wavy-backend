@@ -13,8 +13,8 @@ export type OrderMessageData = {
   holders: string[];
 };
 
-const rupiah = (n: number) => `Rp${new Intl.NumberFormat("id-ID").format(Math.round(n))}`;
-const wib = (d: Date) =>
+export const rupiah = (n: number) => `Rp${new Intl.NumberFormat("id-ID").format(Math.round(n))}`;
+export const wib = (d: Date) =>
   `${new Intl.DateTimeFormat("id-ID", {
     weekday: "long",
     day: "numeric",
@@ -25,7 +25,7 @@ const wib = (d: Date) =>
     hour12: false,
     timeZone: "Asia/Jakarta",
   }).format(d)} WIB`;
-const jam = (d: Date) =>
+export const jam = (d: Date) =>
   `${new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Jakarta" }).format(d)} WIB`;
 
 const greeting = (name: string) => `Halo ${name.trim() || "Kak"},`;

@@ -9,6 +9,7 @@ import { remainingQuotaSql } from "../../utils/quota";
 import { categoryStatus, salesError, salesStatus, type CategoryWindow, type SalesWindow } from "../../utils/sales-status";
 import { maskNik, PRIVACY_VERSION, TERMS_VERSION, withMaskedNik } from "../../utils/buyer-data";
 import { queueOrderWhatsApp, whatsappService } from "../notification/whatsapp.service";
+import { queueOrderEmail } from "../notification/email.service";
 import { attachHolds, claimHeldSeats, releaseOrderSeats, rollbackOnFail } from "../venue/seat.service";
 
 type CategoryRow = CategoryWindow & {
@@ -167,7 +168,10 @@ export const customerService = {
   async createOrder(customerId: number, input: OrderInput): Promise<Result<OrderRow>> {
     const result = await this.reserveOrder(customerId, input);
     // WA instruksi bayar + batas waktu (bila customer memilih Ya); tidak menunda respons & tidak bisa menggagalkan order
-    if (result.ok) queueOrderWhatsApp(result.data.id, "order_created");
+    if (result.ok) {
+      queueOrderWhatsApp(result.data.id, "order_created");
+      queueOrderEmail(result.data.id, { template: "order_created" });
+    }
     return result;
   },
 

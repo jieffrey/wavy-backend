@@ -18,22 +18,37 @@ const transport = nodemailer.createTransport({
 });
 
 // Satu pintu pengiriman email. Test mengganti mailer.send supaya tidak menyentuh SMTP.
+// Hasil { logged: true } = tidak dikirim lewat SMTP, isinya dicetak ke console (mode lokal DEV_EMAIL_LOG).
+export type MailResult = { logged: boolean };
 export const mailer = {
-  send: (options: SendMailOptions) => sendOrLog(options),
+  send: (options: SendMailOptions): Promise<MailResult> => sendOrLog(options),
 };
 
-// Khusus lokal: DEV_EMAIL_LOG=true -> kalau SMTP gagal (mis. jaringan memblokir port 587/465),
-// isi email ditulis ke terminal backend supaya kode OTP/verifikasi tetap bisa dipakai.
-// Jangan diaktifkan di production.
-async function sendOrLog(options: SendMailOptions) {
+const printEmail = (reason: string, options: SendMailOptions) =>
+  console.warn(
+    `\n[DEV_EMAIL_LOG] ${reason}; email TIDAK terkirim, isinya:\n` +
+      `  to: ${options.to}\n  subject: ${options.subject}\n  ${String(options.text).replace(/\n/g, "\n  ")}\n`,
+  );
+
+// Khusus lokal: DEV_EMAIL_LOG=true ->
+//   - SMTP_HOST belum di-set: email dicetak ke terminal backend (tidak dicoba kirim)
+//   - SMTP gagal (mis. jaringan memblokir port 587/465): isi email juga dicetak
+// supaya kode OTP/verifikasi & email pesanan tetap bisa dilihat. Jangan diaktifkan di production.
+// Tanpa DEV_EMAIL_LOG, SMTP yang belum di-set / gagal = error (pemanggil yang memutuskan: OTP gagal, email pesanan dicatat failed).
+export async function sendOrLog(options: SendMailOptions): Promise<MailResult> {
+  const devLog = process.env.DEV_EMAIL_LOG === "true";
+  if (!process.env.SMTP_HOST) {
+    if (!devLog) throw new Error("SMTP is not configured (set SMTP_HOST, or DEV_EMAIL_LOG=true for local)");
+    printEmail("SMTP_HOST belum di-set", options);
+    return { logged: true };
+  }
   try {
-    return await transport.sendMail(options);
+    await transport.sendMail(options);
+    return { logged: false };
   } catch (e) {
-    if (process.env.DEV_EMAIL_LOG !== "true") throw e;
-    console.warn(
-      `\n[DEV_EMAIL_LOG] SMTP gagal (${(e as Error).message}); email TIDAK terkirim, isinya:\n` +
-        `  to: ${options.to}\n  subject: ${options.subject}\n  ${String(options.text).replace(/\n/g, "\n  ")}\n`,
-    );
+    if (!devLog) throw e;
+    printEmail(`SMTP gagal (${(e as Error).message})`, options);
+    return { logged: true };
   }
 }
 

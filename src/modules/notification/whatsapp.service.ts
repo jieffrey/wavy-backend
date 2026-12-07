@@ -13,7 +13,7 @@ import { orderCreatedMessage, orderPaidMessage, type OrderMessageData } from "./
 //   - pesan "lunas" dijadwalkan oleh markOrderPaid di dalam transaksi, tapi baru dikirim setelah order
 //     terlihat paid dari koneksi lain (= transaksi sudah commit); rollback -> tidak ada pesan
 
-export type WaTemplate = "order_created" | "order_paid" | "ticket_resend";
+export type WaTemplate = "order_created" | "order_paid" | "ticket_resend" | "event_reminder";
 export type WaLog = { id: number; template: WaTemplate; status: "sent" | "failed"; error: string; created_at: Date };
 
 type OrderMsgRow = OrderMessageData & {
