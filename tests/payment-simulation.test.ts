@@ -24,7 +24,10 @@ describe("GET /payments/config", () => {
   test("publik, memberi tahu mode pembayaran aktif", async () => {
     const res = await call("GET", "/payments/config");
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ mode: "simulation", order_expiry_minutes: 15 });
+    expect(res.body).toMatchObject({ mode: "simulation", order_expiry_minutes: 15 });
+    // biaya pembeli & kanal Midtrans (migration 013) ikut dikirim untuk halaman checkout
+    expect(res.body.fees).toEqual({ platform_fee_percent: expect.any(Number), protection_fee_per_ticket: expect.any(Number) });
+    expect(res.body.payment_channels).toEqual(expect.arrayContaining(["qris", "gopay", "bca_va"]));
   });
 });
 
