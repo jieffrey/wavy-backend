@@ -10,6 +10,7 @@ export const venuePublicRoutes = new Hono<AppEnv>();
 venuePublicRoutes.get("/concerts/:id/venue", ctl.publicVenue);
 // kursi bernomor: status ringan per section (publik), hold milik customer (10 menit)
 venuePublicRoutes.get("/concerts/:id/seats", ctl.seatStatus);
+venuePublicRoutes.get("/concerts/:id/seats/status", ctl.seatStatusAll);
 venuePublicRoutes.get("/concerts/:id/seats/hold", customerAuth, ctl.myHold);
 venuePublicRoutes.post("/concerts/:id/seats/hold", customerAuth, zv(seatHoldSchema), ctl.hold);
 venuePublicRoutes.delete("/concerts/:id/seats/hold", customerAuth, ctl.release);

@@ -63,6 +63,7 @@ describe("kursi dari template", () => {
   test("id event tidak valid -> 404; section wajib", async () => {
     expect((await call("GET", "/concerts/abc/seats?section=A1")).status).toBe(404);
     expect((await call("GET", "/concerts/1/seats")).status).toBe(400);
+    expect((await call("GET", "/concerts/abc/seats/status")).status).toBe(404);
   });
 });
 
@@ -79,6 +80,10 @@ describe("hold kursi", () => {
     expect(n).toBe(1);
     const status = await call("GET", `/concerts/${e.eventId}/seats?section=A1`);
     expect(status.body.held).toEqual([[1, 5]]);
+    // status semua section sekaligus (tampilan stadion): [section, baris, kursi]
+    const all = await call("GET", `/concerts/${e.eventId}/seats/status`);
+    expect(all.status).toBe(200);
+    expect(all.body).toEqual({ sold: [], held: [["A1", 1, 5]] });
   });
 
   test("hold gagal sebagian = tidak ada yang ditahan (satu transaksi)", async () => {

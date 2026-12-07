@@ -22,6 +22,7 @@ export const venueController = {
       return c.json({ error: { code: "VALIDATION_ERROR", message: "section is required", field: "section" } }, 400);
     return respond(c)(await seatService.status(e, section));
   }),
+  seatStatusAll: withEvent(async (c, e) => respond(c)(await seatService.statusAll(e))),
   myHold: withEvent(async (c, e) => respond(c)(await seatService.myHold(c.get("customerId"), e))),
   hold: withEvent(async (c, e) =>
     respond(c)(await seatService.hold(c.get("customerId"), e, validBody<SeatHoldInput>(c).seats))
