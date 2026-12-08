@@ -14,6 +14,8 @@ import { backstageAccountRoutes, organizerAuthRoutes } from "./modules/backstage
 import backofficeRoutes from "./modules/backoffice/backoffice.routes";
 import uploadRoutes from "./modules/upload/upload.routes";
 import financeRoutes from "./modules/backstage/finance.routes";
+import profileRoutes from "./modules/backstage/profile.routes";
+import organizerRoutes from "./modules/organizer/organizer.routes";
 import { venueBackstageRoutes, venuePublicRoutes } from "./modules/venue/venue.routes";
 import { backstageStaffRoutes, staffRoutes } from "./modules/staff/staff.routes";
 import { backstageAuth, type AppEnv } from "./middleware/auth.middleware";
@@ -50,6 +52,7 @@ app.route("/api/v1", reviewRoutes);
 app.route("/api/v1", favoriteRoutes);
 app.route("/api/v1", notificationRoutes);
 app.route("/api/v1", homepageRoutes);
+app.route("/api/v1", organizerRoutes); // profil publik Event Creator
 app.route("/api/v1/backstage", backstageAccountRoutes); // /login publik, /me* dengan backstageAuth
 
 // Backstage EO & admin: semua data di-scope per EO di service (PLAN-v3 §3.2)
@@ -60,6 +63,7 @@ backstage.route("/", uploadRoutes);
 backstage.route("/", venueBackstageRoutes);
 backstage.route("/", backstageStaffRoutes);
 backstage.route("/", financeRoutes); // Rekening & Informasi Legal EO
+backstage.route("/", profileRoutes); // Pengaturan Akun EO (profil publik) & Tier Saya
 app.route("/api/v1/backstage", backstage);
 app.route("/api/v1/staff", staffRoutes); // app mobile petugas gate
 app.route("/api/v1/admin", adminRoutes);

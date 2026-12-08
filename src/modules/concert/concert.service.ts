@@ -23,6 +23,8 @@ type ConcertRow = {
   artist_name: string;
   organizer_id: number;
   organizer_name: string;
+  organizer_slug: string | null;
+  organizer_avatar: string;
   min_price: string | null;
   remaining: number;
   sales_start_at: Date | null;
@@ -32,6 +34,8 @@ type ConcertDetailRow = {
   id: number;
   organizer_id: number;
   organizer_name: string;
+  organizer_slug: string | null;
+  organizer_avatar: string;
   artist_id: number;
   title: string;
   category: string;
@@ -83,6 +87,7 @@ export const concertService = {
         SELECT e.id, e.title, e.category, e.venue, e.date, e.poster_url, e.banner_url, e.status,
                e.sales_start_at, e.sales_end_at, now() AS now,
                a.name AS artist_name, o.id AS organizer_id, o.name AS organizer_name,
+               o.slug AS organizer_slug, o.avatar_url AS organizer_avatar,
                (SELECT MIN(tc.price) FROM ticket_categories tc WHERE tc.event_id = e.id AND tc.is_active) AS min_price,
                ${categoryStatesSql(sql)} AS cats
         FROM events e

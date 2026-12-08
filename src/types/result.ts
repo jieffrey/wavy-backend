@@ -59,7 +59,9 @@ export type ErrorCode =
   | "SEATS_REQUIRED"
   | "SEATS_SOLD"
   | "NOT_SEAT_CATEGORY"
-  | "REFUND_NOT_REQUIRED";
+  | "REFUND_NOT_REQUIRED"
+  | "SLUG_TAKEN"
+  | "SLUG_LOCKED";
 
 export type Result<T> =
   | { ok: true; data: T }

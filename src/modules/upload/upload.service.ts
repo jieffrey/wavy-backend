@@ -7,7 +7,7 @@ import { ok, fail, type Result } from "../../types/result";
 // (cloudinary://<api_key>:<api_secret>@<cloud_name>).
 
 // avatar = foto profil pelanggan (POST /me/avatar/sign); jenis lain hanya untuk backstage
-export type UploadKind = "banner" | "poster" | "gallery" | "artist" | "avatar";
+export type UploadKind = "banner" | "poster" | "gallery" | "artist" | "avatar" | "organizer";
 
 const FOLDERS: Record<UploadKind, string> = {
   banner: "wavy/events",
@@ -15,6 +15,7 @@ const FOLDERS: Record<UploadKind, string> = {
   gallery: "wavy/events",
   artist: "wavy/artists",
   avatar: "wavy/customers",
+  organizer: "wavy/organizers", // foto profil & banner profil publik EO
 };
 const ALLOWED_FORMATS = "jpg,jpeg,png,webp";
 
