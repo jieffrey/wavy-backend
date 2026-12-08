@@ -6,7 +6,7 @@ import { zv } from "../../utils/validate";
 import { uploadService } from "./upload.service";
 
 // Dipasang di router backstage (sudah lewat backstageAuth): POST /api/v1/backstage/uploads/sign
-const signSchema = z.object({ kind: z.enum(["banner", "poster", "gallery", "artist"]) });
+const signSchema = z.object({ kind: z.enum(["banner", "poster", "gallery", "artist", "organizer"]) });
 
 const uploadRoutes = new Hono<AppEnv>();
 uploadRoutes.post("/uploads/sign", zv(signSchema), (c) =>
