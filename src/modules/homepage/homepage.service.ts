@@ -22,7 +22,7 @@ export const homepageService = {
     // remaining_ticket memakai rumus kuota yang sama dengan /concerts & POST /orders,
     // supaya angka dan sales_status tidak saling bertentangan
     const featured = await sql<FeaturedRow[]>`
-      SELECT e.id, e.title, e.category, e.venue, e.date, e.poster_url, e.banner_url,
+      SELECT e.id, e.title, e.category, e.event_type, e.venue, e.date, e.poster_url, e.banner_url,
         e.status, e.sales_start_at, e.sales_end_at, now() AS now,
         a.name AS artist_name, o.name AS organizer_name,
         ${categoryStatesSql(sql)} AS cats

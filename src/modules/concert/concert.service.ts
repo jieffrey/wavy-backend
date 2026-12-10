@@ -15,6 +15,8 @@ type ConcertRow = {
   id: number;
   title: string;
   category: string;
+  /** tipe event (migration 020), filter "Semua Tipe" */
+  event_type: string;
   venue: string;
   date: Date;
   poster_url: string;
@@ -39,6 +41,7 @@ type ConcertDetailRow = {
   artist_id: number;
   title: string;
   category: string;
+  event_type: string;
   venue: string;
   date: Date;
   poster_url: string;
@@ -84,7 +87,7 @@ export const concertService = {
   async list(category?: string, q?: string): Promise<Result<(ConcertRow & { sales_status: SalesStatus })[]>> {
     // kategori nonaktif tidak dihitung (harga & sisa); event EO yang tidak aktif (suspend) disembunyikan (keputusan §11 D)
     const rows = await sql<(Omit<ConcertRow, "remaining"> & { now: Date; cats: CategoryState[] })[]>`
-        SELECT e.id, e.title, e.category, e.venue, e.date, e.poster_url, e.banner_url, e.status,
+        SELECT e.id, e.title, e.category, e.event_type, e.venue, e.date, e.poster_url, e.banner_url, e.status,
                e.sales_start_at, e.sales_end_at, now() AS now,
                a.name AS artist_name, o.id AS organizer_id, o.name AS organizer_name,
                o.slug AS organizer_slug, o.avatar_url AS organizer_avatar,
