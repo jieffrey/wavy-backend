@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EVENT_TYPES } from "../../utils/event-types";
 
 // ISO 8601 dengan offset, mis. "2026-12-01T10:00:00+07:00" atau "...Z".
 // undefined = tidak diubah (saat update), null = tanpa batas.
@@ -18,6 +19,8 @@ export const eventSchema = z
     // admin: EO pemilik event (default Wavy Official); EO: diabaikan (selalu dirinya). Tidak bisa diubah setelah dibuat.
     organizer_id: z.number().int().positive().optional(),
     category: z.string().max(80),
+    // tipe event (filter "Semua Tipe"); undefined = 'lainnya' saat dibuat, tidak diubah saat update
+    event_type: z.enum(EVENT_TYPES).optional(),
     venue: z.string().max(300),
     date: z.string().datetime({ offset: true }),
     poster_url: imageUrl,

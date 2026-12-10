@@ -39,6 +39,7 @@ type EventRow = {
   created_by: number | null;
   title: string;
   category: string;
+  event_type: string;
   venue: string;
   date: Date;
   poster_url: string;
@@ -182,7 +183,7 @@ type EventFilters = { id?: number; tab?: EventTab; q?: string; organizerId?: num
 const endedSql = sql`(e.date + interval '1 day' < now())`;
 
 const selectEvents = (actor: Actor, f: EventFilters) => sql<EventListRow[]>`
-  SELECT e.id, e.organizer_id, e.artist_id, e.created_by, e.title, e.category, e.venue, e.date, e.poster_url,
+  SELECT e.id, e.organizer_id, e.artist_id, e.created_by, e.title, e.category, e.event_type, e.venue, e.date, e.poster_url,
     e.banner_url, e.description, e.status, e.sales_start_at, e.sales_end_at, e.created_at, e.updated_at,
     a.name AS artist_name, o.name AS organizer_name, now() AS db_now,
     ${categoryStatesSql(sql)} AS cats,
@@ -328,10 +329,10 @@ export const backofficeService = {
     if (!(await artistOf(org.data, input.artist_id)))
       return fail(400, "artist_id: artist not found for this organizer", "VALIDATION_ERROR", { field: "artist_id" });
     const [event] = await sql<EventRow[]>`
-      INSERT INTO events (organizer_id, created_by, artist_id, title, category, venue, date, poster_url, banner_url,
+      INSERT INTO events (organizer_id, created_by, artist_id, title, category, event_type, venue, date, poster_url, banner_url,
                           description, sales_start_at, sales_end_at)
       VALUES (${org.data}, ${actor.role === "admin" ? actor.id : null}, ${input.artist_id}, ${input.title}, ${input.category},
-              ${input.venue}, ${new Date(input.date)}, ${input.poster_url}, ${input.banner_url ?? ""}, ${input.description},
+              ${input.event_type ?? "lainnya"}, ${input.venue}, ${new Date(input.date)}, ${input.poster_url}, ${input.banner_url ?? ""}, ${input.description},
               ${toDate(input.sales_start_at)}, ${toDate(input.sales_end_at)})
       RETURNING *
     `;
@@ -362,7 +363,7 @@ export const backofficeService = {
 
     const [event] = await sql<EventRow[]>`
       UPDATE events SET artist_id = ${input.artist_id}, title = ${input.title}, category = ${input.category},
-        venue = ${input.venue}, date = ${new Date(input.date)}, poster_url = ${input.poster_url},
+        event_type = ${input.event_type ?? current.event_type}, venue = ${input.venue}, date = ${new Date(input.date)}, poster_url = ${input.poster_url},
         banner_url = ${input.banner_url ?? current.banner_url}, description = ${input.description},
         sales_start_at = ${salesStart}, sales_end_at = ${salesEnd}, updated_at = now()
       WHERE id = ${id}
