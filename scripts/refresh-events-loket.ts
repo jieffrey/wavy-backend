@@ -15,6 +15,7 @@ import bcrypt from "bcryptjs";
 import { randomBytes } from "node:crypto";
 import { sql } from "../src/db/client";
 import type { EventType } from "../src/utils/event-types";
+import { loketPoster } from "./update-loket-posters";
 
 const CDN = "https://res.cloudinary.com/pbzbhdg3/image/upload";
 const poster = (key: string) => `${CDN}/wavy/events/loket-${key}`;
@@ -435,7 +436,7 @@ async function main() {
         INSERT INTO events (organizer_id, artist_id, title, category, event_type, venue, date, poster_url, banner_url,
                             description, terms, status)
         VALUES (${oid}, ${artist.id}, ${e.title}, ${e.category}, ${e.type}, ${e.venue}, ${new Date(e.date)},
-                ${poster(e.key)}, ${poster(e.key)}, ${descriptionOf(e)}, ${tx.json(TERMS)}, 'published')
+                ${loketPoster(e.key)}, ${poster(e.key)}, ${descriptionOf(e)}, ${tx.json(TERMS)}, 'published')
         RETURNING id
       `;
       for (const t of e.tickets)
