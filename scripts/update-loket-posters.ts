@@ -1,73 +1,24 @@
-// Ganti poster event LOKET (dari refresh-events-loket.ts) ke versi VERTIKAL (4:5) supaya kartu poster di app & web
-// tidak memotong banner. LOKET hampir selalu hanya menyediakan banner landscape; poster vertikal asli dari penyelenggara
-// dipakai bila ada (CHARS). Event lain memakai banner aslinya utuh di tengah dengan latar banner
-// yang sama diblur (transformasi Cloudinary, tanpa AI). banner_url (landscape) tidak diubah.
-// Sekalian: CASH CASH ANTHEM PARTY (poster hanya logo) diganti event CHARS 2027 yang punya poster vertikal asli —
-// dihapus hanya bila belum punya order.
+// Rapikan poster event LOKET (dari refresh-events-loket.ts) supaya kartu poster di app & web tidak memotong banner:
+//   1. poster tiap event LOKET diganti ke versi vertikal 4:5 (scripts/loket-posters.ts): poster asli dari galeri
+//      LOKET bila ada, selain itu banner utuh di atas latar blur. events.poster_vertical = true hanya untuk poster asli;
+//      carousel home memakai event berposter asli saja (homepage.service.ts).
+//   2. event LOKET yang punya poster vertikal asli (CHARS, SEKADAR, Prosthetic Arts, Explore Batukaras, Lost in Garut)
+//      ditambah bila belum ada — data sama dengan refresh-events-loket.ts.
+//   3. CASH CASH ANTHEM PARTY (poster hanya logo) dihapus, hanya bila belum punya order.
+// banner_url (landscape) tidak diubah. Bisa dijalankan ulang; semua dalam satu transaksi.
 //
-//   bun scripts/update-loket-posters.ts                      -> dry-run: daftar event yang posternya diganti
+//   bun scripts/update-loket-posters.ts                      -> dry-run: daftar perubahan
 //   bun scripts/update-loket-posters.ts --confirm=<nama-db>  -> tulis
+//
+// Syarat: migration sampai 021 (poster_vertical) sudah jalan (scripts/migrate.ts).
 import bcrypt from "bcryptjs";
 import { randomBytes } from "node:crypto";
 import { sql } from "../src/db/client";
-
-const CDN = "https://res.cloudinary.com/pbzbhdg3/image/upload";
-
-/** Banner landscape utuh di tengah kanvas 4:5, latar atas-bawah = banner yang sama diblur & digelapkan. */
-export const verticalFromBanner = (key: string) =>
-  `${CDN}/c_fill,w_800,h_1000/e_blur:1800/e_brightness:-25/l_wavy:events:loket-${key},w_800,c_scale/fl_layer_apply,g_center/f_auto,q_auto/wavy/events/loket-${key}`;
-
-/** Poster vertikal asli dari penyelenggara (sudah diunggah ke Cloudinary). */
-// Gambar vertikal AKMU & Wizard of Oz di LOKET ternyata denah tempat duduk, bukan poster promo, jadi tidak dipakai.
-const REAL: Record<string, string> = {
-  chars: `${CDN}/f_auto,q_auto/wavy/events/loket-chars-poster`,
-};
-
-// judul event (sama dengan refresh-events-loket.ts) -> key aset Cloudinary
-const EVENTS: Record<string, string> = {
-  "SOHYANG JAKARTA CONCERT": "sohyang",
-  "AKMU ASIA TOUR 2027 [AKDONGDEUL] IN JAKARTA": "akmu",
-  "KONSER PENGHORMATAN KARYA B.ANDOESKA": "andoeska",
-  "Charity Art of Rumah Seni (CHARS) 2027": "chars",
-  "RAWAMANGUN FESTIVAL 2026": "rawamangun",
-  "NEW YEAR'S EVE CELEBRATION 2027 : TROPICAL GLOW": "tropicalglow",
-  "Before Iftar - 2027": "beforeiftar",
-  "The Wizard of Oz – Youth Edition": "wizardofoz",
-  "Fortune Indonesia Summit 2027": "fortune",
-  "BlockX Conference": "blockx",
-  "Charity Run Lions Club Pekanbaru x Anak WISDOM": "charityrun",
-  "Persiapan TKA SMP 2027 by Mantappu Academy": "tkasmp",
-  "Sharing Session bersama Ust Koh Dennis Lim": "ruangpulang",
-  "Dodola Tropical Beach Party & Tour": "dodola",
-  "BAZAAR NGABUBURIT BY SMA NOSTALGIA": "smanostalgia",
-};
-
-export const loketPoster = (key: string) => REAL[key] ?? verticalFromBanner(key);
+import { hasRealPoster, loketPoster } from "./loket-posters";
+import { EVENTS, TERMS, descriptionOf, logoOf, poster } from "./refresh-events-loket";
 
 const CASH_CASH = "CASH CASH ANTHEM PARTY";
-// sama dengan entri "chars" di refresh-events-loket.ts
-const CHARS = {
-  org: { name: "Rumah Seni BEM KM FK Unand", slug: "rumah-seni-fk-unand", about: "Komunitas seni mahasiswa FK Universitas Andalas." },
-  email: "rumah-seni-fk-unand@loket-demo.wavy.invalid",
-  title: "Charity Art of Rumah Seni (CHARS) 2027",
-  artist: "Rumah Seni FK Unand",
-  genre: "Teater musikal",
-  venue: "Auditorium Universitas Andalas, Kota Padang",
-  date: "2027-03-20T15:00:00+07:00",
-  description:
-    "<p>Teater musikal amal yang mengangkat legenda Malin Kundang; sebagian hasil penjualan tiket disalurkan untuk kegiatan sosial.</p>" +
-    "<ul><li>Teater musikal kisah Malin Kundang</li><li>Pertunjukan amal oleh mahasiswa FK Unand</li></ul>" +
-    "<p>Info acara mengikuti halaman resmi penyelenggara di LOKET.</p>",
-  tickets: [
-    { name: "LAKSANA", price: 35_000, quota: 100, benefits: "Kursi bagian depan" },
-    { name: "BAHARI", price: 30_000, quota: 70, benefits: "Kursi bagian tengah" },
-    { name: "OMBAK", price: 25_000, quota: 150, benefits: "Kursi bagian belakang" },
-  ],
-};
-const TERMS = [
-  { title: "Tiket", items: ["Satu QR berlaku untuk satu orang.", "Tiket tidak dapat dikembalikan kecuali acara dibatalkan."] },
-  { title: "Di lokasi", items: ["Tunjukkan QR dan identitas di pintu masuk.", "Ikuti arahan panitia dan petugas keamanan."] },
-];
+const emailOf = (slug: string) => `${slug}@loket-demo.wavy.invalid`;
 
 const url = new URL(process.env.DATABASE_URL!);
 const dbName = decodeURIComponent(url.pathname.replace(/^\//, ""));
@@ -75,26 +26,37 @@ const confirmArg = process.argv.find((a) => a.startsWith("--confirm="))?.slice("
 
 async function main() {
   console.log(`Target : ${url.hostname} / database "${dbName}"`);
-  const rows = await sql<{ id: number; title: string; poster_url: string }[]>`
-    SELECT e.id, e.title, e.poster_url
+  const [mig] = await sql<{ ok: boolean }[]>`SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '021') AS ok`;
+  if (!mig.ok) throw new Error("skema belum terbaru (butuh migration 021 poster_vertical); jalankan scripts/migrate.ts dulu");
+
+  const keyOf = new Map(EVENTS.map((e) => [e.title, e.key]));
+  const rows = await sql<{ id: number; title: string; poster_url: string; poster_vertical: boolean }[]>`
+    SELECT e.id, e.title, e.poster_url, e.poster_vertical
     FROM events e JOIN organizers o ON o.id = e.organizer_id
-    WHERE o.email LIKE '%@loket-demo.wavy.invalid' AND e.title IN ${sql(Object.keys(EVENTS))}
+    WHERE o.email LIKE '%@loket-demo.wavy.invalid' AND e.title IN ${sql([...keyOf.keys()])}
     ORDER BY e.id
   `;
-  const plan = rows.map((r) => ({ ...r, next: loketPoster(EVENTS[r.title]) })).filter((r) => r.poster_url !== r.next);
-  console.log(`\nPoster diganti ke vertikal: ${plan.length} dari ${rows.length} event LOKET`);
-  for (const p of plan) console.log(`  - #${p.id} ${p.title} — ${REAL[EVENTS[p.title]] ? "poster asli" : "dari banner"}`);
-  if (rows.length === 0) console.log("  (belum ada event LOKET; jalankan scripts/refresh-events-loket.ts dulu)");
+  const plan = rows
+    .map((r) => {
+      const key = keyOf.get(r.title)!;
+      return { ...r, next: loketPoster(key), vertical: hasRealPoster(key) };
+    })
+    .filter((r) => r.poster_url !== r.next || r.poster_vertical !== r.vertical);
+  console.log(`\nPoster diperbarui: ${plan.length} dari ${rows.length} event LOKET`);
+  for (const p of plan) console.log(`  - #${p.id} ${p.title} — ${p.vertical ? "poster vertikal asli" : "dari banner"}`);
+
+  const existing = new Set(rows.map((r) => r.title));
+  const missing = EVENTS.filter((e) => hasRealPoster(e.key) && !existing.has(e.title));
+  console.log(`\nEvent berposter vertikal asli yang ditambah: ${missing.length}`);
+  for (const e of missing) console.log(`  - [${e.type}/${e.category}] ${e.title} — ${e.org.name}, ${e.venue}`);
 
   const [cash] = await sql<{ id: number; artist_id: number; orders: number }[]>`
     SELECT e.id, e.artist_id, (SELECT COUNT(*) FROM orders o WHERE o.event_id = e.id)::int AS orders
     FROM events e JOIN organizers o ON o.id = e.organizer_id
     WHERE o.email LIKE '%@loket-demo.wavy.invalid' AND e.title = ${CASH_CASH}
   `;
-  const [charsExists] = await sql`SELECT 1 FROM events WHERE title = ${CHARS.title}`;
   const removeCash = cash && cash.orders === 0;
   console.log(`\nCASH CASH ANTHEM PARTY: ${!cash ? "tidak ada" : removeCash ? "dihapus (0 order)" : `TIDAK dihapus (${cash.orders} order)`}`);
-  console.log(`CHARS 2027: ${charsExists ? "sudah ada, dilewati" : "ditambah (poster vertikal asli)"}`);
 
   if (confirmArg === undefined) {
     console.log(`\nDry-run, tidak ada yang ditulis. Jalankan ulang dengan --confirm=${dbName}.`);
@@ -105,9 +67,12 @@ async function main() {
     process.exitCode = 2;
     return;
   }
+
   const credentials: { email: string; password: string }[] = [];
   await sql.begin(async (tx) => {
-    for (const p of plan) await tx`UPDATE events SET poster_url = ${p.next}, updated_at = now() WHERE id = ${p.id}`;
+    for (const p of plan)
+      await tx`UPDATE events SET poster_url = ${p.next}, poster_vertical = ${p.vertical}, updated_at = now() WHERE id = ${p.id}`;
+
     if (removeCash) {
       await tx`DELETE FROM events WHERE id = ${cash.id}`;
       await tx`
@@ -116,37 +81,40 @@ async function main() {
           AND NOT EXISTS (SELECT 1 FROM event_lineup l WHERE l.artist_id = a.id)
       `;
     }
-    if (!charsExists) {
-      let [org] = await tx<{ id: number }[]>`SELECT id FROM organizers WHERE email = ${CHARS.email}`;
+
+    for (const e of missing) {
+      const email = emailOf(e.org.slug);
+      let [org] = await tx<{ id: number }[]>`SELECT id FROM organizers WHERE email = ${email}`;
       if (!org) {
         const pw = randomBytes(9).toString("base64url");
         [org] = await tx<{ id: number }[]>`
           INSERT INTO organizers (name, email, password, status, email_verified_at, reviewed_at, slug, avatar_url, about)
-          VALUES (${CHARS.org.name}, ${CHARS.email}, ${bcrypt.hashSync(pw, 10)}, 'active', now(), now(), ${CHARS.org.slug},
-                  ${`${CDN}/wavy/organizers/loket-rumah-seni`}, ${CHARS.org.about})
+          VALUES (${e.org.name}, ${email}, ${bcrypt.hashSync(pw, 10)}, 'active', now(), now(), ${e.org.slug},
+                  ${logoOf(e.org)}, ${e.org.about})
           RETURNING id
         `;
-        credentials.push({ email: CHARS.email, password: pw });
+        credentials.push({ email, password: pw });
       }
-      const [artist] = await tx<{ id: number }[]>`
-        INSERT INTO artists (organizer_id, name, genre) VALUES (${org.id}, ${CHARS.artist}, ${CHARS.genre}) RETURNING id
-      `;
+      const [known] = await tx<{ id: number }[]>`SELECT id FROM artists WHERE organizer_id = ${org.id} AND name = ${e.artist} LIMIT 1`;
+      const artist =
+        known ??
+        (await tx<{ id: number }[]>`INSERT INTO artists (organizer_id, name, genre) VALUES (${org.id}, ${e.artist}, ${e.genre}) RETURNING id`)[0];
       const [ev] = await tx<{ id: number }[]>`
-        INSERT INTO events (organizer_id, artist_id, title, category, event_type, venue, date, poster_url, banner_url,
-                            description, terms, status)
-        VALUES (${org.id}, ${artist.id}, ${CHARS.title}, 'Seni & Budaya', 'pertunjukan', ${CHARS.venue}, ${new Date(CHARS.date)},
-                ${loketPoster("chars")}, ${`${CDN}/wavy/events/loket-chars`}, ${CHARS.description}, ${tx.json(TERMS)}, 'published')
+        INSERT INTO events (organizer_id, artist_id, title, category, event_type, venue, date, poster_url, poster_vertical,
+                            banner_url, description, terms, status)
+        VALUES (${org.id}, ${artist.id}, ${e.title}, ${e.category}, ${e.type}, ${e.venue}, ${new Date(e.date)},
+                ${loketPoster(e.key)}, true, ${poster(e.key)}, ${descriptionOf(e)}, ${tx.json(TERMS)}, 'published')
         RETURNING id
       `;
-      for (const t of CHARS.tickets)
+      for (const t of e.tickets)
         await tx`
           INSERT INTO ticket_categories (event_id, name, price, quota, benefits)
-          VALUES (${ev.id}, ${t.name}, ${t.price}, ${t.quota}, ${t.benefits})
+          VALUES (${ev.id}, ${t.name}, ${t.price}, ${t.quota}, ${t.benefits ?? ""})
         `;
     }
   });
-  console.log(`\nSelesai: ${plan.length} poster diganti${removeCash ? ", CASH CASH dihapus" : ""}${charsExists ? "" : ", CHARS 2027 ditambah"}.`);
-  for (const c of credentials) console.log(`Akun EO baru (simpan sendiri): ${c.email}  ${c.password}`);
+  console.log(`\nSelesai: ${plan.length} poster diperbarui, ${missing.length} event ditambah${removeCash ? ", CASH CASH dihapus" : ""}.`);
+  for (const c of credentials) console.log(`Akun EO baru (simpan sendiri, tidak dicetak ulang): ${c.email}  ${c.password}`);
 }
 
 if (import.meta.main) {

@@ -11,6 +11,7 @@ type FeaturedRow = SalesWindow & {
   date: Date;
   poster_url: string;
   banner_url: string;
+  poster_vertical: boolean;
   artist_name: string;
   organizer_name: string;
   cats: CategoryState[];
@@ -21,8 +22,10 @@ export const homepageService = {
   async get() {
     // remaining_ticket memakai rumus kuota yang sama dengan /concerts & POST /orders,
     // supaya angka dan sales_status tidak saling bertentangan
-    const featured = await sql<FeaturedRow[]>`
-      SELECT e.id, e.title, e.category, e.event_type, e.venue, e.date, e.poster_url, e.banner_url,
+    // carousel home: event berposter vertikal asli didahulukan dan, bila ada, hanya itu yang dipakai (banner yang
+    // dibingkai blur tampak buruk di kartu poster); belum ada satu pun = 6 event terdekat seperti biasa
+    const rows = await sql<FeaturedRow[]>`
+      SELECT e.id, e.title, e.category, e.event_type, e.venue, e.date, e.poster_url, e.banner_url, e.poster_vertical,
         e.status, e.sales_start_at, e.sales_end_at, now() AS now,
         a.name AS artist_name, o.name AS organizer_name,
         ${categoryStatesSql(sql)} AS cats
@@ -30,10 +33,12 @@ export const homepageService = {
       JOIN artists a ON a.id = e.artist_id
       JOIN organizers o ON o.id = e.organizer_id AND o.status = 'active'
       WHERE e.status = 'published' AND e.date >= now()
-      ORDER BY e.date ASC
+      ORDER BY e.poster_vertical DESC, e.date ASC
       LIMIT 6
     `;
-    const featured_events = featured.map(({ now, status, sales_start_at, sales_end_at, cats, ...e }) => {
+    const vertical = rows.filter((r) => r.poster_vertical);
+    const featured = vertical.length ? vertical : rows;
+    const featured_events = featured.map(({ now, status, sales_start_at, sales_end_at, cats, poster_vertical: _v, ...e }) => {
       const { sales_status, remaining } = eventStatusOf({ status, sales_start_at, sales_end_at }, cats, now);
       return { ...e, remaining_ticket: remaining, sales_status };
     });

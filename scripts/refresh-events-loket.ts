@@ -5,7 +5,7 @@
 //   bun scripts/refresh-events-loket.ts                      -> dry-run: daftar event yang akan dihapus & ditambah
 //   bun scripts/refresh-events-loket.ts --confirm=<nama-db>  -> tulis (nama harus sama dengan database di DATABASE_URL)
 //
-// Syarat: migration sampai 020 (event_type) sudah jalan (scripts/migrate.ts).
+// Syarat: migration sampai 021 (poster_vertical) sudah jalan (scripts/migrate.ts).
 // Yang ikut terhapus per event: order (+ tiket, pemegang, persetujuan, refund), kategori tiket, galeri, line up, kursi,
 // staff event, pengingat, ulasan, lalu artis yang tidak dipakai event lain lagi. Akun EO & pelanggan tidak dihapus.
 // Bisa dijalankan ulang: EO dicocokkan lewat email, event yang judulnya sudah ada di EO yang sama dilewati.
@@ -15,16 +15,16 @@ import bcrypt from "bcryptjs";
 import { randomBytes } from "node:crypto";
 import { sql } from "../src/db/client";
 import type { EventType } from "../src/utils/event-types";
-import { loketPoster } from "./update-loket-posters";
+import { CDN, hasRealPoster, loketPoster } from "./loket-posters";
 
-const CDN = "https://res.cloudinary.com/pbzbhdg3/image/upload";
-const poster = (key: string) => `${CDN}/wavy/events/loket-${key}`;
-const logo = (key: string) => `${CDN}/wavy/organizers/loket-${key}`;
+export const poster = (key: string) => `${CDN}/wavy/events/loket-${key}`;
+/** foto profil EO; '' = placeholder (EO di LOKET tanpa logo) */
+export const logoOf = (o: Org) => (o.logo === false ? "" : `${CDN}/wavy/organizers/loket-${o.key}`);
 const password = () => randomBytes(9).toString("base64url");
 
-type Ticket = { name: string; price: number; quota: number; benefits?: string };
-type Org = { key: string; name: string; slug: string; about: string };
-type Seed = {
+export type Ticket = { name: string; price: number; quota: number; benefits?: string };
+export type Org = { key: string; name: string; slug: string; about: string; logo?: boolean };
+export type Seed = {
   key: string;
   org: Org;
   title: string;
@@ -41,9 +41,9 @@ type Seed = {
   tickets: Ticket[];
 };
 
-const org = (key: string, name: string, slug: string, about: string): Org => ({ key, name, slug, about });
+const org = (key: string, name: string, slug: string, about: string, logo = true): Org => ({ key, name, slug, about, logo });
 
-const EVENTS: Seed[] = [
+export const EVENTS: Seed[] = [
   {
     key: "sohyang",
     org: org("black-sky-universe", "PT Black Sky Universe", "black-sky-universe", "Promotor konser musik internasional."),
@@ -114,6 +114,74 @@ const EVENTS: Seed[] = [
       { name: "LAKSANA", price: 35_000, quota: 100, benefits: "Kursi bagian depan" },
       { name: "BAHARI", price: 30_000, quota: 70, benefits: "Kursi bagian tengah" },
       { name: "OMBAK", price: 25_000, quota: 150, benefits: "Kursi bagian belakang" },
+    ],
+  },
+  {
+    key: "sekadar",
+    org: org("chalychiya", "Chalychiya Chetyaningri", "chalychiya-chetyaningri", "Penyelenggara pertunjukan teater di Lampung.", false),
+    title: "SEKADAR",
+    artist: "Teater Sekadar",
+    genre: "Teater",
+    type: "pertunjukan",
+    category: "Seni & Budaya",
+    venue: "Taman Budaya Lampung, Kota Bandar Lampung",
+    date: "2026-12-31T18:20:00+07:00",
+    about: "Pertunjukan teater tentang Inggit Garnasih, istri Soekarno selama 20 tahun yang mendampinginya di masa perjuangan, diceritakan dari sudut pandang Inggit sendiri.",
+    highlights: ["Dua pertunjukan: pagi & sore", "Kisah Inggit Garnasih di balik perjuangan Soekarno"],
+    tickets: [
+      { name: "SEKADAR PAGI", price: 10_000, quota: 150, benefits: "Pertunjukan pagi" },
+      { name: "SEKADAR SORE", price: 35_000, quota: 150, benefits: "Pertunjukan sore" },
+    ],
+  },
+  {
+    key: "prosthetic",
+    org: org("indah-rezeki", "Indah Rezeki", "indah-rezeki", "Penyelenggara kelas seni prostetik bersama Nusaarts Javawood Studios Academy.", false),
+    title: "Private Class Prosthetic Arts (dan Factory Karya) bersama Nusaarts Javawood Studios Academy",
+    artist: "Nusaarts Javawood Studios Academy",
+    genre: "Seni prostetik",
+    type: "workshop",
+    category: "Seni & Budaya",
+    venue: "Creative Hub Prawirotaman, Kota Yogyakarta",
+    // kelas berjalan terus sejak Juni 2026; tanggal = akhir periode di LOKET
+    date: "2027-06-30T15:45:00+07:00",
+    about: "Kelas privat seni prostetik di Yogyakarta: SFX prosthetic makeup untuk film, teater & cosplay, hingga medical arts prosthetics, offline camp atau kelas online.",
+    highlights: ["SFX prosthetic makeup film/teater/cosplay", "Medical arts prosthetics", "Booking gratis, jadwal menyesuaikan"],
+    tickets: [{ name: "Free booking only", price: 0, quota: 50, benefits: "Booking jadwal kelas" }],
+  },
+  {
+    key: "batukaras",
+    org: org("wgtour", "WGtour travel", "wgtour-travel", "Agen open trip wisata Jawa Barat dari Bandung & Jabodetabek."),
+    title: "EXPLORE BATUKARAS",
+    artist: "WGtour travel",
+    genre: "Open trip",
+    type: "tur",
+    category: "Travel",
+    venue: "Pantai Batukaras, Kab. Pangandaran",
+    // open trip berjalan sejak Oktober 2026; tanggal = akhir periode di LOKET
+    date: "2026-12-31T20:25:00+07:00",
+    about: "Open trip liburan ke Pantai Batukaras, Pangandaran, dengan titik kumpul di Bandung dan Jabodetabek.",
+    highlights: ["Titik kumpul Bandung & Jabodetabek", "Bisa bayar DP 30% di LOKET"],
+    tickets: [
+      { name: "START BANDUNG", price: 945_000, quota: 30, benefits: "Berangkat dari Bandung" },
+      { name: "START JAKARTA", price: 1_020_000, quota: 30, benefits: "Berangkat dari Jabodetabek" },
+    ],
+  },
+  {
+    key: "garut",
+    org: org("wgtour", "WGtour travel", "wgtour-travel", "Agen open trip wisata Jawa Barat dari Bandung & Jabodetabek."),
+    title: "LOST IN GARUT",
+    artist: "WGtour travel",
+    genre: "Open trip",
+    type: "tur",
+    category: "Travel",
+    venue: "Kamojang, Kab. Garut",
+    // open trip berjalan sejak Oktober 2026; tanggal = akhir periode di LOKET
+    date: "2026-12-31T19:35:00+07:00",
+    about: "Open trip liburan dekat ke Garut dengan titik kumpul di Bandung dan Jabodetabek.",
+    highlights: ["Titik kumpul Bandung & Jabodetabek", "Bisa bayar DP 30% di LOKET"],
+    tickets: [
+      { name: "START BANDUNG", price: 675_000, quota: 30, benefits: "Berangkat dari Bandung" },
+      { name: "START JAKARTA", price: 750_000, quota: 30, benefits: "Berangkat dari Jabodetabek" },
     ],
   },
   {
@@ -317,13 +385,13 @@ const EVENTS: Seed[] = [
   },
 ];
 
-const TERMS = [
+export const TERMS = [
   { title: "Tiket", items: ["Satu QR berlaku untuk satu orang.", "Tiket tidak dapat dikembalikan kecuali acara dibatalkan."] },
   { title: "Di lokasi", items: ["Tunjukkan QR dan identitas di pintu masuk.", "Ikuti arahan panitia dan petugas keamanan."] },
 ];
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const descriptionOf = (e: Seed) =>
+export const descriptionOf = (e: Seed) =>
   `<p>${esc(e.about)}</p><ul>${e.highlights.map((h) => `<li>${esc(h)}</li>`).join("")}</ul>` +
   `<p>Info acara mengikuti halaman resmi penyelenggara di LOKET.</p>`;
 
@@ -347,8 +415,8 @@ const confirmArg = process.argv.find((a) => a.startsWith("--confirm="))?.slice("
 
 async function main() {
   console.log(`Target : ${url.hostname} / database "${dbName}"`);
-  const [mig] = await sql<{ ok: boolean }[]>`SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '020') AS ok`;
-  if (!mig.ok) throw new Error("skema belum terbaru (butuh migration 020 event_type); jalankan scripts/migrate.ts dulu");
+  const [mig] = await sql<{ ok: boolean }[]>`SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '021') AS ok`;
+  if (!mig.ok) throw new Error("skema belum terbaru (butuh migration 021 poster_vertical); jalankan scripts/migrate.ts dulu");
 
   const events = await sql<{ id: number; title: string; poster_url: string; orders: number }[]>`
     SELECT e.id, e.title, e.poster_url, (SELECT COUNT(*) FROM orders o WHERE o.event_id = e.id)::int AS orders
@@ -409,7 +477,7 @@ async function main() {
       const email = `${e.org.slug}@loket-demo.wavy.invalid`;
       const [found] = await tx<{ id: number }[]>`SELECT id FROM organizers WHERE email = ${email}`;
       if (found) {
-        await tx`UPDATE organizers SET avatar_url = ${logo(e.org.key)}, updated_at = now() WHERE id = ${found.id}`;
+        await tx`UPDATE organizers SET avatar_url = ${logoOf(e.org)}, updated_at = now() WHERE id = ${found.id}`;
         orgId.set(e.org.key, found.id);
         continue;
       }
@@ -417,7 +485,7 @@ async function main() {
       const [row] = await tx<{ id: number }[]>`
         INSERT INTO organizers (name, email, password, status, email_verified_at, reviewed_at, slug, avatar_url, about)
         VALUES (${e.org.name}, ${email}, ${bcrypt.hashSync(pw, 10)}, 'active', now(), now(), ${e.org.slug},
-                ${logo(e.org.key)}, ${e.org.about})
+                ${logoOf(e.org)}, ${e.org.about})
         RETURNING id
       `;
       orgId.set(e.org.key, row.id);
@@ -437,10 +505,11 @@ async function main() {
         known ??
         (await tx<{ id: number }[]>`INSERT INTO artists (organizer_id, name, genre) VALUES (${oid}, ${e.artist}, ${e.genre}) RETURNING id`)[0];
       const [ev] = await tx<{ id: number }[]>`
-        INSERT INTO events (organizer_id, artist_id, title, category, event_type, venue, date, poster_url, banner_url,
-                            description, terms, status)
+        INSERT INTO events (organizer_id, artist_id, title, category, event_type, venue, date, poster_url, poster_vertical,
+                            banner_url, description, terms, status)
         VALUES (${oid}, ${artist.id}, ${e.title}, ${e.category}, ${e.type}, ${e.venue}, ${new Date(e.date)},
-                ${loketPoster(e.key)}, ${poster(e.key)}, ${descriptionOf(e)}, ${tx.json(TERMS)}, 'published')
+                ${loketPoster(e.key)}, ${hasRealPoster(e.key)}, ${poster(e.key)}, ${descriptionOf(e)}, ${tx.json(TERMS)},
+                'published')
         RETURNING id
       `;
       for (const t of e.tickets)
@@ -459,11 +528,14 @@ async function main() {
   }
 }
 
-try {
-  await main();
-} catch (err) {
-  console.error("refresh-events-loket gagal (tidak ada yang ditulis):", err instanceof Error ? err.message : err);
-  process.exitCode = 1;
-} finally {
-  await sql.end();
+// update-loket-posters.ts memakai EVENTS dkk dari file ini, jadi main hanya jalan bila file ini yang dieksekusi
+if (import.meta.main) {
+  try {
+    await main();
+  } catch (err) {
+    console.error("refresh-events-loket gagal (tidak ada yang ditulis):", err instanceof Error ? err.message : err);
+    process.exitCode = 1;
+  } finally {
+    await sql.end();
+  }
 }
