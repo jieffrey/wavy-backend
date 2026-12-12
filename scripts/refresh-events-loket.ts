@@ -5,7 +5,7 @@
 //   bun scripts/refresh-events-loket.ts                      -> dry-run: daftar event yang akan dihapus & ditambah
 //   bun scripts/refresh-events-loket.ts --confirm=<nama-db>  -> tulis (nama harus sama dengan database di DATABASE_URL)
 //
-// Syarat: migration sampai 020 (event_type) sudah jalan (scripts/migrate.ts).
+// Syarat: migration sampai 021 (poster_vertical) sudah jalan (scripts/migrate.ts).
 // Yang ikut terhapus per event: order (+ tiket, pemegang, persetujuan, refund), kategori tiket, galeri, line up, kursi,
 // staff event, pengingat, ulasan, lalu artis yang tidak dipakai event lain lagi. Akun EO & pelanggan tidak dihapus.
 // Bisa dijalankan ulang: EO dicocokkan lewat email, event yang judulnya sudah ada di EO yang sama dilewati.
@@ -15,15 +15,18 @@ import bcrypt from "bcryptjs";
 import { randomBytes } from "node:crypto";
 import { sql } from "../src/db/client";
 import type { EventType } from "../src/utils/event-types";
+import { CDN, hasRealPoster, loketPoster } from "./loket-posters";
 
-const CDN = "https://res.cloudinary.com/pbzbhdg3/image/upload";
-const poster = (key: string) => `${CDN}/wavy/events/loket-${key}`;
-const logo = (key: string) => `${CDN}/wavy/organizers/loket-${key}`;
+export const poster = (key: string) => `${CDN}/wavy/events/loket-${key}`;
+/** banner landscape event; '' = tanpa banner (app memakai poster di atas latar blur) */
+export const bannerOf = (e: Seed) => (e.banner === false ? "" : poster(e.key));
+/** foto profil EO; '' = placeholder (EO di LOKET tanpa logo) */
+export const logoOf = (o: Org) => (o.logo === false ? "" : `${CDN}/wavy/organizers/loket-${o.key}`);
 const password = () => randomBytes(9).toString("base64url");
 
-type Ticket = { name: string; price: number; quota: number; benefits?: string };
-type Org = { key: string; name: string; slug: string; about: string };
-type Seed = {
+export type Ticket = { name: string; price: number; quota: number; benefits?: string };
+export type Org = { key: string; name: string; slug: string; about: string; logo?: boolean };
+export type Seed = {
   key: string;
   org: Org;
   title: string;
@@ -35,14 +38,16 @@ type Seed = {
   /** "Nama tempat, Kota" — kota = bagian terakhir setelah koma (filter lokasi) */
   venue: string;
   date: string;
+  /** false = event tanpa banner landscape (poster dari Instagram promotor) */
+  banner?: boolean;
   about: string;
   highlights: string[];
   tickets: Ticket[];
 };
 
-const org = (key: string, name: string, slug: string, about: string): Org => ({ key, name, slug, about });
+const org = (key: string, name: string, slug: string, about: string, logo = true): Org => ({ key, name, slug, about, logo });
 
-const EVENTS: Seed[] = [
+export const EVENTS: Seed[] = [
   {
     key: "sohyang",
     org: org("black-sky-universe", "PT Black Sky Universe", "black-sky-universe", "Promotor konser musik internasional."),
@@ -98,18 +103,184 @@ const EVENTS: Seed[] = [
     ],
   },
   {
-    key: "cashcash",
-    org: org("cash-cash", "Cash Cash Collective", "cash-cash-collective", "Komunitas pesta dan nonton bareng di Batam."),
-    title: "CASH CASH ANTHEM PARTY",
-    artist: "Cash Cash Collective",
-    genre: "Party",
-    type: "komunitas",
-    category: "Hobi",
-    venue: "Villa Ocarina, Kota Batam",
-    date: "2026-12-31T15:00:00+07:00",
-    about: "Pesta komunitas menyambut tahun baru di villa, dengan musik, permainan, dan kumpul bareng sampai pagi.",
-    highlights: ["Mulai sore sampai pagi", "Kuota terbatas"],
-    tickets: [{ name: "Tiket Anthem Party", price: 350_000, quota: 35, benefits: "Tunjukkan QR ke panitia saat masuk" }],
+    key: "chars",
+    org: org("rumah-seni", "Rumah Seni BEM KM FK Unand", "rumah-seni-fk-unand", "Komunitas seni mahasiswa FK Universitas Andalas."),
+    title: "Charity Art of Rumah Seni (CHARS) 2027",
+    artist: "Rumah Seni FK Unand",
+    genre: "Teater musikal",
+    type: "pertunjukan",
+    category: "Seni & Budaya",
+    venue: "Auditorium Universitas Andalas, Kota Padang",
+    date: "2027-03-20T15:00:00+07:00",
+    about: "Teater musikal amal yang mengangkat legenda Malin Kundang; sebagian hasil penjualan tiket disalurkan untuk kegiatan sosial.",
+    highlights: ["Teater musikal kisah Malin Kundang", "Pertunjukan amal oleh mahasiswa FK Unand"],
+    tickets: [
+      { name: "LAKSANA", price: 35_000, quota: 100, benefits: "Kursi bagian depan" },
+      { name: "BAHARI", price: 30_000, quota: 70, benefits: "Kursi bagian tengah" },
+      { name: "OMBAK", price: 25_000, quota: 150, benefits: "Kursi bagian belakang" },
+    ],
+  },
+  {
+    key: "bigbang",
+    org: org("pk-entertainment", "PK Entertainment", "pk-entertainment", "Promotor konser K-pop di Indonesia.", false),
+    title: "BIGBANG 2026-2027 WORLD TOUR <XX : COSMOS> IN JAKARTA",
+    artist: "BIGBANG",
+    genre: "K-Pop",
+    type: "konser",
+    category: "Musik",
+    venue: "Jakarta International Stadium, Jakarta Utara",
+    date: "2027-01-16T19:00:00+07:00",
+    banner: false,
+    about: "Tur dunia ulang tahun ke-20 BIGBANG singgah di Jakarta International Stadium, dipromotori PK Entertainment, Sound Rhythm, dan AEG Presents.",
+    highlights: ["Ulang tahun ke-20 BIGBANG", "Stadium show di JIS"],
+    tickets: [
+      { name: "Ultimate VIP (Standing)", price: 6_500_000, quota: 800 },
+      { name: "Diamond VIP", price: 6_000_000, quota: 1_000 },
+      { name: "Gold VIP", price: 5_500_000, quota: 1_200 },
+      { name: "CAT 1", price: 4_750_000, quota: 3_000 },
+      { name: "CAT 2", price: 3_750_000, quota: 4_000 },
+      { name: "CAT 3", price: 2_850_000, quota: 5_000 },
+      { name: "CAT 4", price: 2_550_000, quota: 5_000 },
+      { name: "CAT 5", price: 2_250_000, quota: 6_000 },
+      { name: "CAT 6", price: 1_850_000, quota: 5_000, benefits: "Pandangan terbatas" },
+      { name: "CAT 7", price: 1_550_000, quota: 5_000, benefits: "Pandangan terbatas" },
+    ],
+  },
+  {
+    key: "westlife",
+    org: org("sound-rhythm", "Sound Rhythm", "sound-rhythm", "Promotor konser internasional, bersama Folago Pro.", false),
+    title: "WESTLIFE 25: THE ANNIVERSARY WORLD TOUR – Live in Jakarta",
+    artist: "Westlife",
+    genre: "Pop",
+    type: "konser",
+    category: "Musik",
+    venue: "Stadion Utama Gelora Bung Karno, Jakarta Pusat",
+    date: "2027-01-23T19:00:00+07:00",
+    banner: false,
+    about: "Tur 25 tahun Westlife, konser stadion pertama mereka di Stadion Utama Gelora Bung Karno.",
+    highlights: ["25 Years of Hits", "Gelang LED untuk setiap penonton"],
+    tickets: [
+      { name: "VIP Package", price: 2_750_000, quota: 2_000, benefits: "Merchandise eksklusif, photocard, VIP laminate" },
+      { name: "CAT 1", price: 2_500_000, quota: 4_000 },
+      { name: "CAT 2", price: 2_250_000, quota: 6_000 },
+      { name: "CAT 3", price: 1_850_000, quota: 8_000 },
+      { name: "CAT 4", price: 1_450_000, quota: 8_000 },
+      { name: "CAT 5", price: 1_250_000, quota: 10_000 },
+      { name: "CAT 6", price: 850_000, quota: 10_000 },
+    ],
+  },
+  {
+    key: "exokase",
+    org: org("ck-star", "CK Star Entertainment", "ck-star-entertainment", "Promotor konser & fancon K-pop di Indonesia.", false),
+    title: "EXO-KASE Fancon Tour - SILENT CITY in JAKARTA",
+    artist: "EXO-KASE",
+    genre: "K-Pop",
+    type: "konser",
+    category: "Musik",
+    venue: "Beach City International Stadium, Jakarta Utara",
+    date: "2027-01-30T19:00:00+07:00",
+    banner: false,
+    about: "Fancon tur perdana EXO-KASE (Kai & Sehun) di Jakarta. Semua kategori duduk bernomor.",
+    highlights: ["Fancon perdana Kai & Sehun", "Semua kursi bernomor"],
+    tickets: [
+      { name: "VIP", price: 3_200_000, quota: 600, benefits: "Lanyard, kartu laminasi, akses soundcheck" },
+      { name: "CAT 1", price: 2_900_000, quota: 1_000 },
+      { name: "CAT 2", price: 2_300_000, quota: 1_400 },
+      { name: "CAT 3", price: 2_000_000, quota: 1_600 },
+      { name: "CAT 4", price: 1_500_000, quota: 1_800 },
+      { name: "CAT 5", price: 1_200_000, quota: 2_000 },
+    ],
+  },
+  {
+    key: "toto",
+    org: org("color-asia-live", "Color Asia Live", "color-asia-live", "Promotor konser musik internasional.", false),
+    title: "TOTO 50th Anniversary Tour 2027 - Live in Jakarta",
+    artist: "TOTO",
+    genre: "Rock",
+    type: "konser",
+    category: "Musik",
+    venue: "Beach City International Stadium, Jakarta Utara",
+    date: "2027-04-02T20:00:00+07:00",
+    banner: false,
+    about: "Konser 50 tahun band rock legendaris TOTO, membawakan hits seperti Africa, Rosanna, dan Hold the Line.",
+    highlights: ["Tur 50 tahun TOTO", "Gratis masuk Ancol untuk setiap tiket"],
+    tickets: [
+      { name: "Festival", price: 950_000, quota: 1_500, benefits: "Berdiri" },
+      { name: "Bronze", price: 1_250_000, quota: 1_200 },
+      { name: "Silver", price: 1_450_000, quota: 1_000 },
+      { name: "Gold", price: 2_100_000, quota: 800 },
+      { name: "Platinum", price: 2_450_000, quota: 600 },
+      { name: "Diamond VIP", price: 2_950_000, quota: 400 },
+      { name: "Super VVIP", price: 4_500_000, quota: 150, benefits: "Termasuk snack & minuman" },
+    ],
+  },
+  {
+    key: "sekadar",
+    org: org("chalychiya", "Chalychiya Chetyaningri", "chalychiya-chetyaningri", "Penyelenggara pertunjukan teater di Lampung.", false),
+    title: "SEKADAR",
+    artist: "Teater Sekadar",
+    genre: "Teater",
+    type: "pertunjukan",
+    category: "Seni & Budaya",
+    venue: "Taman Budaya Lampung, Kota Bandar Lampung",
+    date: "2026-12-31T18:20:00+07:00",
+    about: "Pertunjukan teater tentang Inggit Garnasih, istri Soekarno selama 20 tahun yang mendampinginya di masa perjuangan, diceritakan dari sudut pandang Inggit sendiri.",
+    highlights: ["Dua pertunjukan: pagi & sore", "Kisah Inggit Garnasih di balik perjuangan Soekarno"],
+    tickets: [
+      { name: "SEKADAR PAGI", price: 10_000, quota: 150, benefits: "Pertunjukan pagi" },
+      { name: "SEKADAR SORE", price: 35_000, quota: 150, benefits: "Pertunjukan sore" },
+    ],
+  },
+  {
+    key: "prosthetic",
+    org: org("indah-rezeki", "Indah Rezeki", "indah-rezeki", "Penyelenggara kelas seni prostetik bersama Nusaarts Javawood Studios Academy.", false),
+    title: "Private Class Prosthetic Arts (dan Factory Karya) bersama Nusaarts Javawood Studios Academy",
+    artist: "Nusaarts Javawood Studios Academy",
+    genre: "Seni prostetik",
+    type: "workshop",
+    category: "Seni & Budaya",
+    venue: "Creative Hub Prawirotaman, Kota Yogyakarta",
+    // kelas berjalan terus sejak Juni 2026; tanggal = akhir periode di LOKET
+    date: "2027-06-30T15:45:00+07:00",
+    about: "Kelas privat seni prostetik di Yogyakarta: SFX prosthetic makeup untuk film, teater & cosplay, hingga medical arts prosthetics, offline camp atau kelas online.",
+    highlights: ["SFX prosthetic makeup film/teater/cosplay", "Medical arts prosthetics", "Booking gratis, jadwal menyesuaikan"],
+    tickets: [{ name: "Free booking only", price: 0, quota: 50, benefits: "Booking jadwal kelas" }],
+  },
+  {
+    key: "batukaras",
+    org: org("wgtour", "WGtour travel", "wgtour-travel", "Agen open trip wisata Jawa Barat dari Bandung & Jabodetabek."),
+    title: "EXPLORE BATUKARAS",
+    artist: "WGtour travel",
+    genre: "Open trip",
+    type: "tur",
+    category: "Travel",
+    venue: "Pantai Batukaras, Kab. Pangandaran",
+    // open trip berjalan sejak Oktober 2026; tanggal = akhir periode di LOKET
+    date: "2026-12-31T20:25:00+07:00",
+    about: "Open trip liburan ke Pantai Batukaras, Pangandaran, dengan titik kumpul di Bandung dan Jabodetabek.",
+    highlights: ["Titik kumpul Bandung & Jabodetabek", "Bisa bayar DP 30% di LOKET"],
+    tickets: [
+      { name: "START BANDUNG", price: 945_000, quota: 30, benefits: "Berangkat dari Bandung" },
+      { name: "START JAKARTA", price: 1_020_000, quota: 30, benefits: "Berangkat dari Jabodetabek" },
+    ],
+  },
+  {
+    key: "garut",
+    org: org("wgtour", "WGtour travel", "wgtour-travel", "Agen open trip wisata Jawa Barat dari Bandung & Jabodetabek."),
+    title: "LOST IN GARUT",
+    artist: "WGtour travel",
+    genre: "Open trip",
+    type: "tur",
+    category: "Travel",
+    venue: "Kamojang, Kab. Garut",
+    // open trip berjalan sejak Oktober 2026; tanggal = akhir periode di LOKET
+    date: "2026-12-31T19:35:00+07:00",
+    about: "Open trip liburan dekat ke Garut dengan titik kumpul di Bandung dan Jabodetabek.",
+    highlights: ["Titik kumpul Bandung & Jabodetabek", "Bisa bayar DP 30% di LOKET"],
+    tickets: [
+      { name: "START BANDUNG", price: 675_000, quota: 30, benefits: "Berangkat dari Bandung" },
+      { name: "START JAKARTA", price: 750_000, quota: 30, benefits: "Berangkat dari Jabodetabek" },
+    ],
   },
   {
     key: "rawamangun",
@@ -312,13 +483,13 @@ const EVENTS: Seed[] = [
   },
 ];
 
-const TERMS = [
+export const TERMS = [
   { title: "Tiket", items: ["Satu QR berlaku untuk satu orang.", "Tiket tidak dapat dikembalikan kecuali acara dibatalkan."] },
   { title: "Di lokasi", items: ["Tunjukkan QR dan identitas di pintu masuk.", "Ikuti arahan panitia dan petugas keamanan."] },
 ];
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const descriptionOf = (e: Seed) =>
+export const descriptionOf = (e: Seed) =>
   `<p>${esc(e.about)}</p><ul>${e.highlights.map((h) => `<li>${esc(h)}</li>`).join("")}</ul>` +
   `<p>Info acara mengikuti halaman resmi penyelenggara di LOKET.</p>`;
 
@@ -342,8 +513,8 @@ const confirmArg = process.argv.find((a) => a.startsWith("--confirm="))?.slice("
 
 async function main() {
   console.log(`Target : ${url.hostname} / database "${dbName}"`);
-  const [mig] = await sql<{ ok: boolean }[]>`SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '020') AS ok`;
-  if (!mig.ok) throw new Error("skema belum terbaru (butuh migration 020 event_type); jalankan scripts/migrate.ts dulu");
+  const [mig] = await sql<{ ok: boolean }[]>`SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = '021') AS ok`;
+  if (!mig.ok) throw new Error("skema belum terbaru (butuh migration 021 poster_vertical); jalankan scripts/migrate.ts dulu");
 
   const events = await sql<{ id: number; title: string; poster_url: string; orders: number }[]>`
     SELECT e.id, e.title, e.poster_url, (SELECT COUNT(*) FROM orders o WHERE o.event_id = e.id)::int AS orders
@@ -404,7 +575,7 @@ async function main() {
       const email = `${e.org.slug}@loket-demo.wavy.invalid`;
       const [found] = await tx<{ id: number }[]>`SELECT id FROM organizers WHERE email = ${email}`;
       if (found) {
-        await tx`UPDATE organizers SET avatar_url = ${logo(e.org.key)}, updated_at = now() WHERE id = ${found.id}`;
+        await tx`UPDATE organizers SET avatar_url = ${logoOf(e.org)}, updated_at = now() WHERE id = ${found.id}`;
         orgId.set(e.org.key, found.id);
         continue;
       }
@@ -412,7 +583,7 @@ async function main() {
       const [row] = await tx<{ id: number }[]>`
         INSERT INTO organizers (name, email, password, status, email_verified_at, reviewed_at, slug, avatar_url, about)
         VALUES (${e.org.name}, ${email}, ${bcrypt.hashSync(pw, 10)}, 'active', now(), now(), ${e.org.slug},
-                ${logo(e.org.key)}, ${e.org.about})
+                ${logoOf(e.org)}, ${e.org.about})
         RETURNING id
       `;
       orgId.set(e.org.key, row.id);
@@ -432,10 +603,11 @@ async function main() {
         known ??
         (await tx<{ id: number }[]>`INSERT INTO artists (organizer_id, name, genre) VALUES (${oid}, ${e.artist}, ${e.genre}) RETURNING id`)[0];
       const [ev] = await tx<{ id: number }[]>`
-        INSERT INTO events (organizer_id, artist_id, title, category, event_type, venue, date, poster_url, banner_url,
-                            description, terms, status)
+        INSERT INTO events (organizer_id, artist_id, title, category, event_type, venue, date, poster_url, poster_vertical,
+                            banner_url, description, terms, status)
         VALUES (${oid}, ${artist.id}, ${e.title}, ${e.category}, ${e.type}, ${e.venue}, ${new Date(e.date)},
-                ${poster(e.key)}, ${poster(e.key)}, ${descriptionOf(e)}, ${tx.json(TERMS)}, 'published')
+                ${loketPoster(e.key)}, ${hasRealPoster(e.key)}, ${bannerOf(e)}, ${descriptionOf(e)}, ${tx.json(TERMS)},
+                'published')
         RETURNING id
       `;
       for (const t of e.tickets)
@@ -454,11 +626,14 @@ async function main() {
   }
 }
 
-try {
-  await main();
-} catch (err) {
-  console.error("refresh-events-loket gagal (tidak ada yang ditulis):", err instanceof Error ? err.message : err);
-  process.exitCode = 1;
-} finally {
-  await sql.end();
+// update-loket-posters.ts memakai EVENTS dkk dari file ini, jadi main hanya jalan bila file ini yang dieksekusi
+if (import.meta.main) {
+  try {
+    await main();
+  } catch (err) {
+    console.error("refresh-events-loket gagal (tidak ada yang ditulis):", err instanceof Error ? err.message : err);
+    process.exitCode = 1;
+  } finally {
+    await sql.end();
+  }
 }
