@@ -1,6 +1,6 @@
 // Ganti poster event LOKET (dari refresh-events-loket.ts) ke versi VERTIKAL (4:5) supaya kartu poster di app & web
 // tidak memotong banner. LOKET hampir selalu hanya menyediakan banner landscape; poster vertikal asli dari penyelenggara
-// dipakai bila ada (AKMU, Wizard of Oz, CHARS). Event lain memakai banner aslinya utuh di tengah dengan latar banner
+// dipakai bila ada (CHARS). Event lain memakai banner aslinya utuh di tengah dengan latar banner
 // yang sama diblur (transformasi Cloudinary, tanpa AI). banner_url (landscape) tidak diubah.
 // Sekalian: CASH CASH ANTHEM PARTY (poster hanya logo) diganti event CHARS 2027 yang punya poster vertikal asli —
 // dihapus hanya bila belum punya order.
@@ -18,9 +18,8 @@ export const verticalFromBanner = (key: string) =>
   `${CDN}/c_fill,w_800,h_1000/e_blur:1800/e_brightness:-25/l_wavy:events:loket-${key},w_800,c_scale/fl_layer_apply,g_center/f_auto,q_auto/wavy/events/loket-${key}`;
 
 /** Poster vertikal asli dari penyelenggara (sudah diunggah ke Cloudinary). */
+// Gambar vertikal AKMU & Wizard of Oz di LOKET ternyata denah tempat duduk, bukan poster promo, jadi tidak dipakai.
 const REAL: Record<string, string> = {
-  akmu: `${CDN}/f_auto,q_auto/wavy/events/loket-akmu-poster`,
-  wizardofoz: `${CDN}/f_auto,q_auto/wavy/events/loket-wizardofoz-poster`,
   chars: `${CDN}/f_auto,q_auto/wavy/events/loket-chars-poster`,
 };
 
