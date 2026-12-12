@@ -18,6 +18,8 @@ import type { EventType } from "../src/utils/event-types";
 import { CDN, hasRealPoster, loketPoster } from "./loket-posters";
 
 export const poster = (key: string) => `${CDN}/wavy/events/loket-${key}`;
+/** banner landscape event; '' = tanpa banner (app memakai poster di atas latar blur) */
+export const bannerOf = (e: Seed) => (e.banner === false ? "" : poster(e.key));
 /** foto profil EO; '' = placeholder (EO di LOKET tanpa logo) */
 export const logoOf = (o: Org) => (o.logo === false ? "" : `${CDN}/wavy/organizers/loket-${o.key}`);
 const password = () => randomBytes(9).toString("base64url");
@@ -36,6 +38,8 @@ export type Seed = {
   /** "Nama tempat, Kota" — kota = bagian terakhir setelah koma (filter lokasi) */
   venue: string;
   date: string;
+  /** false = event tanpa banner landscape (poster dari Instagram promotor) */
+  banner?: boolean;
   about: string;
   highlights: string[];
   tickets: Ticket[];
@@ -114,6 +118,100 @@ export const EVENTS: Seed[] = [
       { name: "LAKSANA", price: 35_000, quota: 100, benefits: "Kursi bagian depan" },
       { name: "BAHARI", price: 30_000, quota: 70, benefits: "Kursi bagian tengah" },
       { name: "OMBAK", price: 25_000, quota: 150, benefits: "Kursi bagian belakang" },
+    ],
+  },
+  {
+    key: "bigbang",
+    org: org("pk-entertainment", "PK Entertainment", "pk-entertainment", "Promotor konser K-pop di Indonesia.", false),
+    title: "BIGBANG 2026-2027 WORLD TOUR <XX : COSMOS> IN JAKARTA",
+    artist: "BIGBANG",
+    genre: "K-Pop",
+    type: "konser",
+    category: "Musik",
+    venue: "Jakarta International Stadium, Jakarta Utara",
+    date: "2027-01-16T19:00:00+07:00",
+    banner: false,
+    about: "Tur dunia ulang tahun ke-20 BIGBANG singgah di Jakarta International Stadium, dipromotori PK Entertainment, Sound Rhythm, dan AEG Presents.",
+    highlights: ["Ulang tahun ke-20 BIGBANG", "Stadium show di JIS"],
+    tickets: [
+      { name: "Ultimate VIP (Standing)", price: 6_500_000, quota: 800 },
+      { name: "Diamond VIP", price: 6_000_000, quota: 1_000 },
+      { name: "Gold VIP", price: 5_500_000, quota: 1_200 },
+      { name: "CAT 1", price: 4_750_000, quota: 3_000 },
+      { name: "CAT 2", price: 3_750_000, quota: 4_000 },
+      { name: "CAT 3", price: 2_850_000, quota: 5_000 },
+      { name: "CAT 4", price: 2_550_000, quota: 5_000 },
+      { name: "CAT 5", price: 2_250_000, quota: 6_000 },
+      { name: "CAT 6", price: 1_850_000, quota: 5_000, benefits: "Pandangan terbatas" },
+      { name: "CAT 7", price: 1_550_000, quota: 5_000, benefits: "Pandangan terbatas" },
+    ],
+  },
+  {
+    key: "westlife",
+    org: org("sound-rhythm", "Sound Rhythm", "sound-rhythm", "Promotor konser internasional, bersama Folago Pro.", false),
+    title: "WESTLIFE 25: THE ANNIVERSARY WORLD TOUR – Live in Jakarta",
+    artist: "Westlife",
+    genre: "Pop",
+    type: "konser",
+    category: "Musik",
+    venue: "Stadion Utama Gelora Bung Karno, Jakarta Pusat",
+    date: "2027-01-23T19:00:00+07:00",
+    banner: false,
+    about: "Tur 25 tahun Westlife, konser stadion pertama mereka di Stadion Utama Gelora Bung Karno.",
+    highlights: ["25 Years of Hits", "Gelang LED untuk setiap penonton"],
+    tickets: [
+      { name: "VIP Package", price: 2_750_000, quota: 2_000, benefits: "Merchandise eksklusif, photocard, VIP laminate" },
+      { name: "CAT 1", price: 2_500_000, quota: 4_000 },
+      { name: "CAT 2", price: 2_250_000, quota: 6_000 },
+      { name: "CAT 3", price: 1_850_000, quota: 8_000 },
+      { name: "CAT 4", price: 1_450_000, quota: 8_000 },
+      { name: "CAT 5", price: 1_250_000, quota: 10_000 },
+      { name: "CAT 6", price: 850_000, quota: 10_000 },
+    ],
+  },
+  {
+    key: "exokase",
+    org: org("ck-star", "CK Star Entertainment", "ck-star-entertainment", "Promotor konser & fancon K-pop di Indonesia.", false),
+    title: "EXO-KASE Fancon Tour - SILENT CITY in JAKARTA",
+    artist: "EXO-KASE",
+    genre: "K-Pop",
+    type: "konser",
+    category: "Musik",
+    venue: "Beach City International Stadium, Jakarta Utara",
+    date: "2027-01-30T19:00:00+07:00",
+    banner: false,
+    about: "Fancon tur perdana EXO-KASE (Kai & Sehun) di Jakarta. Semua kategori duduk bernomor.",
+    highlights: ["Fancon perdana Kai & Sehun", "Semua kursi bernomor"],
+    tickets: [
+      { name: "VIP", price: 3_200_000, quota: 600, benefits: "Lanyard, kartu laminasi, akses soundcheck" },
+      { name: "CAT 1", price: 2_900_000, quota: 1_000 },
+      { name: "CAT 2", price: 2_300_000, quota: 1_400 },
+      { name: "CAT 3", price: 2_000_000, quota: 1_600 },
+      { name: "CAT 4", price: 1_500_000, quota: 1_800 },
+      { name: "CAT 5", price: 1_200_000, quota: 2_000 },
+    ],
+  },
+  {
+    key: "toto",
+    org: org("color-asia-live", "Color Asia Live", "color-asia-live", "Promotor konser musik internasional.", false),
+    title: "TOTO 50th Anniversary Tour 2027 - Live in Jakarta",
+    artist: "TOTO",
+    genre: "Rock",
+    type: "konser",
+    category: "Musik",
+    venue: "Beach City International Stadium, Jakarta Utara",
+    date: "2027-04-02T20:00:00+07:00",
+    banner: false,
+    about: "Konser 50 tahun band rock legendaris TOTO, membawakan hits seperti Africa, Rosanna, dan Hold the Line.",
+    highlights: ["Tur 50 tahun TOTO", "Gratis masuk Ancol untuk setiap tiket"],
+    tickets: [
+      { name: "Festival", price: 950_000, quota: 1_500, benefits: "Berdiri" },
+      { name: "Bronze", price: 1_250_000, quota: 1_200 },
+      { name: "Silver", price: 1_450_000, quota: 1_000 },
+      { name: "Gold", price: 2_100_000, quota: 800 },
+      { name: "Platinum", price: 2_450_000, quota: 600 },
+      { name: "Diamond VIP", price: 2_950_000, quota: 400 },
+      { name: "Super VVIP", price: 4_500_000, quota: 150, benefits: "Termasuk snack & minuman" },
     ],
   },
   {
@@ -508,7 +606,7 @@ async function main() {
         INSERT INTO events (organizer_id, artist_id, title, category, event_type, venue, date, poster_url, poster_vertical,
                             banner_url, description, terms, status)
         VALUES (${oid}, ${artist.id}, ${e.title}, ${e.category}, ${e.type}, ${e.venue}, ${new Date(e.date)},
-                ${loketPoster(e.key)}, ${hasRealPoster(e.key)}, ${poster(e.key)}, ${descriptionOf(e)}, ${tx.json(TERMS)},
+                ${loketPoster(e.key)}, ${hasRealPoster(e.key)}, ${bannerOf(e)}, ${descriptionOf(e)}, ${tx.json(TERMS)},
                 'published')
         RETURNING id
       `;

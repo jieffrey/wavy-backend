@@ -2,8 +2,9 @@
 //   1. poster tiap event LOKET diganti ke versi vertikal 4:5 (scripts/loket-posters.ts): poster asli dari galeri
 //      LOKET bila ada, selain itu banner utuh di atas latar blur. events.poster_vertical = true hanya untuk poster asli;
 //      carousel home memakai event berposter asli saja (homepage.service.ts).
-//   2. event LOKET yang punya poster vertikal asli (CHARS, Prosthetic Arts, Explore Batukaras, Lost in Garut)
-//      ditambah bila belum ada — data sama dengan refresh-events-loket.ts.
+//   2. event berposter vertikal asli yang belum ada ditambah — data sama dengan refresh-events-loket.ts: konser dari
+//      Instagram promotor/LOKET (BIGBANG, Westlife, EXO-KASE, TOTO) dan event LOKET (CHARS, Prosthetic Arts,
+//      Explore Batukaras, Lost in Garut). Poster SOHYANG & AKMU diganti poster resmi dari Instagram.
 //   3. CASH CASH ANTHEM PARTY (poster hanya logo) dihapus, hanya bila belum punya order.
 // banner_url (landscape) tidak diubah. Bisa dijalankan ulang; semua dalam satu transaksi.
 //
@@ -15,7 +16,7 @@ import bcrypt from "bcryptjs";
 import { randomBytes } from "node:crypto";
 import { sql } from "../src/db/client";
 import { hasRealPoster, loketPoster } from "./loket-posters";
-import { EVENTS, TERMS, descriptionOf, logoOf, poster } from "./refresh-events-loket";
+import { EVENTS, TERMS, bannerOf, descriptionOf, logoOf } from "./refresh-events-loket";
 
 const CASH_CASH = "CASH CASH ANTHEM PARTY";
 const emailOf = (slug: string) => `${slug}@loket-demo.wavy.invalid`;
@@ -103,7 +104,7 @@ async function main() {
         INSERT INTO events (organizer_id, artist_id, title, category, event_type, venue, date, poster_url, poster_vertical,
                             banner_url, description, terms, status)
         VALUES (${org.id}, ${artist.id}, ${e.title}, ${e.category}, ${e.type}, ${e.venue}, ${new Date(e.date)},
-                ${loketPoster(e.key)}, true, ${poster(e.key)}, ${descriptionOf(e)}, ${tx.json(TERMS)}, 'published')
+                ${loketPoster(e.key)}, true, ${bannerOf(e)}, ${descriptionOf(e)}, ${tx.json(TERMS)}, 'published')
         RETURNING id
       `;
       for (const t of e.tickets)
