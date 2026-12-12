@@ -2,7 +2,7 @@
 //   1. poster tiap event LOKET diganti ke versi vertikal 4:5 (scripts/loket-posters.ts): poster asli dari galeri
 //      LOKET bila ada, selain itu banner utuh di atas latar blur. events.poster_vertical = true hanya untuk poster asli;
 //      carousel home memakai event berposter asli saja (homepage.service.ts).
-//   2. event LOKET yang punya poster vertikal asli (CHARS, SEKADAR, Prosthetic Arts, Explore Batukaras, Lost in Garut)
+//   2. event LOKET yang punya poster vertikal asli (CHARS, Prosthetic Arts, Explore Batukaras, Lost in Garut)
 //      ditambah bila belum ada — data sama dengan refresh-events-loket.ts.
 //   3. CASH CASH ANTHEM PARTY (poster hanya logo) dihapus, hanya bila belum punya order.
 // banner_url (landscape) tidak diubah. Bisa dijalankan ulang; semua dalam satu transaksi.

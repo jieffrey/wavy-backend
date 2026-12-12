@@ -11,8 +11,9 @@ export const verticalFromBanner = (key: string) =>
   `${CDN}/c_fill,w_800,h_1000/e_blur:1800/e_brightness:-25/l_wavy:events:loket-${key},w_800,c_scale/fl_layer_apply,g_center/f_auto,q_auto/wavy/events/loket-${key}`;
 
 // Poster vertikal asli dari galeri event di LOKET (diunggah ke Cloudinary wavy/events/loket-<key>-poster).
-// Gambar vertikal AKMU & Wizard of Oz di LOKET ternyata denah tempat duduk, bukan poster promo, jadi tidak dipakai.
-const REAL_KEYS = new Set(["chars", "sekadar", "prosthetic", "batukaras", "garut"]);
+// Gambar vertikal AKMU & Wizard of Oz di LOKET ternyata denah tempat duduk, dan galeri SEKADAR berisi poster contoh
+// acara lain (tanggal "32 Desember 2014"), jadi tidak dipakai.
+const REAL_KEYS = new Set(["chars", "prosthetic", "batukaras", "garut"]);
 
 export const hasRealPoster = (key: string) => REAL_KEYS.has(key);
 
