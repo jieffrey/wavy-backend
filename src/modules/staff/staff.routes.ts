@@ -13,7 +13,7 @@ const name = z.string().trim().min(2, "must be at least 2 characters").max(80);
 const intParam = (raw: string) => (/^\d+$/.test(raw) ? Number(raw) : NaN);
 
 // ---------------------------------------------------------------------------
-// /api/v1/staff — app mobile mode petugas
+// /api/v1/staff — mode petugas (app mobile offline + web online)
 // ---------------------------------------------------------------------------
 const loginSchema = z.object({ email, password: z.string().min(1) });
 const syncSchema = z.object({
@@ -30,6 +30,12 @@ const syncSchema = z.object({
     .min(1)
     .max(500),
 });
+const scanSchema = z
+  .object({
+    qr_code: z.string().max(2000).optional(),
+    code: z.string().trim().toUpperCase().max(32).optional(),
+  })
+  .refine((s) => !!s.qr_code || !!s.code, { message: "qr_code or code is required", path: ["qr_code"] });
 const nameSchema = z.object({ name });
 const passwordSchema = z.object({ current_password: z.string().min(1), new_password: password });
 
@@ -58,6 +64,16 @@ staffRoutes.get("/events/:id/manifest", staffAuth, async (c) =>
 staffRoutes.get("/events/:id/stats", staffAuth, async (c) =>
   respond(c)(await staffService.stats(c.get("staff"), intParam(c.req.param("id"))))
 );
+// mode staff web (online): scan diputuskan server saat itu juga + riwayat scan staff
+staffRoutes.post("/events/:id/scan", staffAuth, zv(scanSchema), async (c) =>
+  respond(c)(await staffService.scanOnline(c.get("staff"), intParam(c.req.param("id")), validBody<z.output<typeof scanSchema>>(c)))
+);
+staffRoutes.get("/scans", staffAuth, async (c) => {
+  const raw = c.req.query("event_id");
+  const eventId = raw ? intParam(raw) : undefined;
+  if (Number.isNaN(eventId)) return respond(c)(fail(400, "event_id must be an integer", "VALIDATION_ERROR"));
+  return respond(c)(await staffService.scans(c.get("staff"), eventId));
+});
 
 // ---------------------------------------------------------------------------
 // /api/v1/backstage — menu Staff (EO & admin), dipasang di router backstage (sudah backstageAuth)
