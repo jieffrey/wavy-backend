@@ -1,3 +1,4 @@
+import { parseSeatmap, type Seatmap } from "../../utils/seatmap";
 import { sql } from "../../db/client";
 import { ok, fail, type Result } from "../../types/result";
 import { categoryStatesSql, remainingQuotaSql } from "../../utils/quota";
@@ -19,6 +20,7 @@ type ConcertRow = {
   event_type: string;
   venue: string;
   date: Date;
+  end_date: Date | null;
   poster_url: string;
   banner_url: string;
   status: string;
@@ -44,6 +46,8 @@ type ConcertDetailRow = {
   event_type: string;
   venue: string;
   date: Date;
+  /** jam selesai opsional (migration 022) */
+  end_date: Date | null;
   poster_url: string;
   banner_url: string;
   description: string;
@@ -87,7 +91,7 @@ export const concertService = {
   async list(category?: string, q?: string): Promise<Result<(ConcertRow & { sales_status: SalesStatus })[]>> {
     // kategori nonaktif tidak dihitung (harga & sisa); event EO yang tidak aktif (suspend) disembunyikan (keputusan §11 D)
     const rows = await sql<(Omit<ConcertRow, "remaining"> & { now: Date; cats: CategoryState[] })[]>`
-        SELECT e.id, e.title, e.category, e.event_type, e.venue, e.date, e.poster_url, e.banner_url, e.status,
+        SELECT e.id, e.title, e.category, e.event_type, e.venue, e.date, e.end_date, e.poster_url, e.banner_url, e.status,
                e.sales_start_at, e.sales_end_at, now() AS now,
                a.name AS artist_name, o.id AS organizer_id, o.name AS organizer_name,
                o.slug AS organizer_slug, o.avatar_url AS organizer_avatar,
@@ -117,7 +121,7 @@ export const concertService = {
         gallery: string[];
         terms: TermsGroup[];
         terms_conditions: string;
-        seatmap: { name: string; images: string[] } | null;
+        seatmap: Seatmap | null;
         sales_status: SalesStatus;
         organizer: { id: number; name: string };
         lineup: { id: number; name: string; genre: string; photo_url: string }[];
@@ -142,17 +146,7 @@ export const concertService = {
       await sql<{ url: string }[]>`SELECT url FROM event_images WHERE event_id = ${id} ORDER BY sort_order, id`
     ).map((g) => g.url);
     const terms = parseTerms(event.terms);
-    let seatmap: { name: string; images: string[] } | null = null;
-    try {
-      const parsed = JSON.parse(event.seatmap || "null") as
-        | { name: string; image?: string; images?: string[] }
-        | null;
-      if (parsed) {
-        seatmap = { name: parsed.name, images: parsed.images?.length ? parsed.images : parsed.image ? [parsed.image] : [] };
-      }
-    } catch {
-      seatmap = null;
-    }
+    const seatmap = parseSeatmap(event.seatmap);
     // kategori nonaktif disembunyikan dari pelanggan
     const categories = await sql<CategoryRow[]>`
       SELECT tc.*, ${remainingQuotaSql(sql)} AS remaining
