@@ -12,6 +12,7 @@ import {
   imageSchema,
   imageOrderSchema,
   termsSchema,
+  seatmapSchema,
   lineupSchema,
 } from "./backoffice.schema";
 import { backofficeController as ctl } from "./backoffice.controller";
@@ -39,6 +40,7 @@ backofficeRoutes.post("/events/:id/images", zv(imageSchema), ctl.addImage);
 backofficeRoutes.put("/events/:id/images/order", zv(imageOrderSchema), ctl.reorderImages);
 backofficeRoutes.delete("/event-images/:id", ctl.deleteImage);
 backofficeRoutes.put("/events/:id/terms", zv(termsSchema), ctl.setTerms);
+backofficeRoutes.put("/events/:id/seatmap", zv(seatmapSchema), ctl.setSeatmap);
 backofficeRoutes.put("/events/:id/lineup", zv(lineupSchema), ctl.setLineup);
 
 // Pengunjung

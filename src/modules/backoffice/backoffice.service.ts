@@ -22,6 +22,7 @@ import { officialOrganizerId } from "../../utils/official";
 import type { RefundReason } from "../payment/payment.service";
 import { releaseOrderSeats, resyncEventSeats, rollbackOnFail, seatHoldValid, SeatRollback, unsellOrderSeats } from "../venue/seat.service";
 import { parseTerms, termsToHtml, type TermsGroup } from "../../utils/terms";
+import { parseSeatmap, seatmapColumn, type Seatmap } from "../../utils/seatmap";
 
 // Backstage (PLAN-v3 §3.2): satu service untuk EO dan admin.
 //   EO    : hanya event/artis/order miliknya (organizer_id = dirinya). Milik EO lain -> 403 NOT_OWNER.
@@ -42,10 +43,12 @@ type EventRow = {
   event_type: string;
   venue: string;
   date: Date;
+  end_date: Date | null;
   poster_url: string;
   banner_url: string;
   description: string;
   status: string;
+  seatmap: string;
   sales_start_at: Date | null;
   sales_end_at: Date | null;
   terms: unknown;
@@ -174,7 +177,7 @@ type EventStats = {
   category_count: number;
   active_category_count: number;
 };
-type EventListRow = Omit<EventRow, "terms"> &
+type EventListRow = Omit<EventRow, "terms" | "seatmap"> &
   EventStats & { db_now: Date; cats: CategoryState[]; checked_in: number; image_count: number };
 export type EventTab = "upcoming" | "ended" | "draft";
 type EventFilters = { id?: number; tab?: EventTab; q?: string; organizerId?: number };
@@ -183,7 +186,7 @@ type EventFilters = { id?: number; tab?: EventTab; q?: string; organizerId?: num
 const endedSql = sql`(e.date + interval '1 day' < now())`;
 
 const selectEvents = (actor: Actor, f: EventFilters) => sql<EventListRow[]>`
-  SELECT e.id, e.organizer_id, e.artist_id, e.created_by, e.title, e.category, e.event_type, e.venue, e.date, e.poster_url,
+  SELECT e.id, e.organizer_id, e.artist_id, e.created_by, e.title, e.category, e.event_type, e.venue, e.date, e.end_date, e.poster_url,
     e.banner_url, e.description, e.status, e.sales_start_at, e.sales_end_at, e.created_at, e.updated_at,
     a.name AS artist_name, o.name AS organizer_name, now() AS db_now,
     ${categoryStatesSql(sql)} AS cats,
@@ -318,7 +321,15 @@ export const backofficeService = {
       WHERE l.event_id = ${id} ORDER BY l.sort_order, l.id
     `;
     const terms = parseTerms(access.data.terms);
-    return ok({ ...event, ticket_categories, gallery, lineup, terms, terms_conditions: termsToHtml(terms) });
+    return ok({
+      ...event,
+      ticket_categories,
+      gallery,
+      lineup,
+      terms,
+      terms_conditions: termsToHtml(terms),
+      seatmap: parseSeatmap(access.data.seatmap),
+    });
   },
 
   async createEvent(actor: Actor, input: EventInput) {
@@ -329,10 +340,10 @@ export const backofficeService = {
     if (!(await artistOf(org.data, input.artist_id)))
       return fail(400, "artist_id: artist not found for this organizer", "VALIDATION_ERROR", { field: "artist_id" });
     const [event] = await sql<EventRow[]>`
-      INSERT INTO events (organizer_id, created_by, artist_id, title, category, event_type, venue, date, poster_url, banner_url,
-                          description, sales_start_at, sales_end_at)
+      INSERT INTO events (organizer_id, created_by, artist_id, title, category, event_type, venue, date, end_date, poster_url,
+                          banner_url, description, sales_start_at, sales_end_at)
       VALUES (${org.data}, ${actor.role === "admin" ? actor.id : null}, ${input.artist_id}, ${input.title}, ${input.category},
-              ${input.event_type ?? "lainnya"}, ${input.venue}, ${new Date(input.date)}, ${input.poster_url}, ${input.banner_url ?? ""}, ${input.description},
+              ${input.event_type ?? "lainnya"}, ${input.venue}, ${new Date(input.date)}, ${toDate(input.end_date)}, ${input.poster_url}, ${input.banner_url ?? ""}, ${input.description},
               ${toDate(input.sales_start_at)}, ${toDate(input.sales_end_at)})
       RETURNING *
     `;
@@ -351,6 +362,10 @@ export const backofficeService = {
     const salesEnd = input.sales_end_at === undefined ? current.sales_end_at : toDate(input.sales_end_at);
     const windowError = salesWindowError(new Date(input.date), salesStart, salesEnd);
     if (windowError) return fail(400, windowError, "VALIDATION_ERROR");
+    // jam selesai yang tidak dikirim dipertahankan, tapi harus tetap setelah jam mulai yang baru
+    const endDate = input.end_date === undefined ? current.end_date : toDate(input.end_date);
+    if (endDate && endDate <= new Date(input.date))
+      return fail(400, "end_date must be after the event date", "VALIDATION_ERROR", { field: "end_date" });
     if (!(await artistOf(current.organizer_id, input.artist_id)))
       return fail(400, "artist_id: artist not found for this organizer", "VALIDATION_ERROR", { field: "artist_id" });
     const [badCat] = await sql<{ name: string }[]>`
@@ -363,7 +378,7 @@ export const backofficeService = {
 
     const [event] = await sql<EventRow[]>`
       UPDATE events SET artist_id = ${input.artist_id}, title = ${input.title}, category = ${input.category},
-        event_type = ${input.event_type ?? current.event_type}, venue = ${input.venue}, date = ${new Date(input.date)}, poster_url = ${input.poster_url},
+        event_type = ${input.event_type ?? current.event_type}, venue = ${input.venue}, date = ${new Date(input.date)}, end_date = ${endDate}, poster_url = ${input.poster_url},
         banner_url = ${input.banner_url ?? current.banner_url}, description = ${input.description},
         sales_start_at = ${salesStart}, sales_end_at = ${salesEnd}, updated_at = now()
       WHERE id = ${id}
@@ -501,6 +516,14 @@ export const backofficeService = {
     const clean: TermsGroup[] = parseTerms(terms);
     await sql`UPDATE events SET terms = ${sql.json(clean)}, updated_at = now() WHERE id = ${eventId}`;
     return ok({ terms: clean, terms_conditions: termsToHtml(clean) });
+  },
+
+  async setSeatmap(actor: Actor, eventId: number, input: Seatmap) {
+    const access = await eventFor(actor, eventId);
+    if (!access.ok) return access;
+    const value = seatmapColumn(input);
+    await sql`UPDATE events SET seatmap = ${value}, updated_at = now() WHERE id = ${eventId}`;
+    return ok({ seatmap: parseSeatmap(value) });
   },
 
   async setLineup(actor: Actor, eventId: number, artistIds: number[]) {

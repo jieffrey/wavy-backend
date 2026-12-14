@@ -23,6 +23,8 @@ export const eventSchema = z
     event_type: z.enum(EVENT_TYPES).optional(),
     venue: z.string().max(300),
     date: z.string().datetime({ offset: true }),
+    // jam selesai opsional; undefined saat update = tidak diubah, null = dihapus
+    end_date: z.string().datetime({ offset: true }).nullable().optional(),
     poster_url: imageUrl,
     // landscape 16:9; undefined saat update = tidak diubah
     banner_url: imageUrl.optional(),
@@ -35,6 +37,10 @@ export const eventSchema = z
     (e) => !e.sales_start_at || !e.sales_end_at || new Date(e.sales_end_at) > new Date(e.sales_start_at),
     { message: "sales_end_at must be after sales_start_at", path: ["sales_end_at"] }
   )
+  .refine((e) => !e.end_date || new Date(e.end_date) > new Date(e.date), {
+    message: "end_date must be after the event date",
+    path: ["end_date"],
+  })
   .refine((e) => notAfter(e.sales_end_at, e.date), {
     message: "sales_end_at must not be after the event date",
     path: ["sales_end_at"],
@@ -84,6 +90,12 @@ export const termsSchema = z.object({
       })
     )
     .max(30),
+});
+
+// denah kursi: gambar (urut tampil) + keterangan singkat; images kosong = denah dihapus
+export const seatmapSchema = z.object({
+  name: z.string().trim().max(200).default(""),
+  images: z.array(imageUrl.refine((u) => u !== "", "must not be empty")).max(6),
 });
 
 export const lineupSchema = z.object({ artist_ids: z.array(z.number().int().positive()).max(30) });

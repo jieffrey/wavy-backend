@@ -14,6 +14,7 @@ import type {
   imageSchema,
   imageOrderSchema,
   termsSchema,
+  seatmapSchema,
   lineupSchema,
 } from "./backoffice.schema";
 
@@ -62,6 +63,8 @@ export const backofficeController = {
     respond(c)(await backofficeService.reorderImages(actor(c), id(c), validBody<z.output<typeof imageOrderSchema>>(c).ids)),
   setTerms: async (c: C) =>
     respond(c)(await backofficeService.setTerms(actor(c), id(c), validBody<z.output<typeof termsSchema>>(c).terms)),
+  setSeatmap: async (c: C) =>
+    respond(c)(await backofficeService.setSeatmap(actor(c), id(c), validBody<z.output<typeof seatmapSchema>>(c))),
   setLineup: async (c: C) =>
     respond(c)(await backofficeService.setLineup(actor(c), id(c), validBody<z.output<typeof lineupSchema>>(c).artist_ids)),
 
