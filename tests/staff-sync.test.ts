@@ -223,3 +223,71 @@ describe("POST /staff/sync", () => {
     expect((await call("POST", "/staff/sync", s.token, { device_id: "hp", scans: many })).status).toBe(400);
   });
 });
+
+describe("mode staff web: scan online & riwayat", () => {
+  test("QR valid -> diterima; scan ulang -> ALREADY_SCANNED & tercatat; kode manual; riwayat urut terbaru", async () => {
+    const a = await setup();
+    const staff = await createStaff(a.eo.token);
+    await assignedSinceYesterday(a.eo.token, a.eventId, [staff.id]);
+    const [t1, t2] = a.tickets;
+
+    const first = await call("POST", `/staff/events/${a.eventId}/scan`, staff.token, { qr_code: t1.qr_code });
+    expect(first.status).toBe(200);
+    expect(first.body.result).toBe("valid");
+    expect(first.body.ticket).toMatchObject({ code: t1.code, owner_name: "Rina Pemilik", category_name: "Festival" });
+    expect(first.body.ticket.email).toBeUndefined();
+
+    const again = await call("POST", `/staff/events/${a.eventId}/scan`, staff.token, { qr_code: t1.qr_code });
+    expect(again.status).toBe(409);
+    expect(again.body.error.code).toBe("ALREADY_SCANNED");
+    expect(again.body.error.scanned_at).toBeTruthy();
+    const [conflict] = await sql`SELECT reason, device_id FROM scan_conflicts WHERE ticket_code = ${t1.code}`;
+    expect(conflict).toMatchObject({ reason: "already_scanned", device_id: "web" });
+
+    const manual = await call("POST", `/staff/events/${a.eventId}/scan`, staff.token, { code: t2.code.toLowerCase() });
+    expect(manual.status).toBe(200);
+    const [row] = await sql`SELECT is_scanned, scanned_by_staff, scanned_device FROM tickets WHERE id = ${t2.id}`;
+    expect(row).toMatchObject({ is_scanned: true, scanned_by_staff: staff.id, scanned_device: "web" });
+
+    const history = await call("GET", `/staff/scans?event_id=${a.eventId}`, staff.token);
+    expect(history.status).toBe(200);
+    expect(history.body.map((h: any) => [h.code, h.status])).toEqual([
+      [t2.code, "valid"],
+      [t1.code, "rejected"],
+      [t1.code, "valid"],
+    ]);
+  });
+
+  test("QR palsu, tiket tidak ada, tiket event lain, staff tidak bertugas", async () => {
+    const a = await setup();
+    const b = await setup();
+    const staff = await createStaff(a.eo.token);
+    await assignedSinceYesterday(a.eo.token, a.eventId, [staff.id]);
+
+    const fake = await call("POST", `/staff/events/${a.eventId}/scan`, staff.token, { qr_code: "WAVY1.palsu.palsu" });
+    expect(fake.status).toBe(400);
+    expect(fake.body.error.code).toBe("INVALID_QR");
+    const missing = await call("POST", `/staff/events/${a.eventId}/scan`, staff.token, { code: "TIDAKADA" });
+    expect(missing.body.error.code).toBe("TICKET_NOT_FOUND");
+    // tiket event EO lain: ditolak sebagai tiket event lain, tidak menandai tiketnya
+    const other = await call("POST", `/staff/events/${a.eventId}/scan`, staff.token, { code: b.tickets[0].code });
+    expect(other.status).toBe(409);
+    expect(other.body.error.code).toBe("WRONG_EVENT");
+    const [tk] = await sql`SELECT is_scanned FROM tickets WHERE id = ${b.tickets[0].id}`;
+    expect(tk.is_scanned).toBe(false);
+
+    const notMine = await call("POST", `/staff/events/${b.eventId}/scan`, staff.token, { code: b.tickets[0].code });
+    expect(notMine.status).toBe(403);
+    expect(notMine.body.error.code).toBe("NOT_ASSIGNED");
+  });
+
+  test("event sudah selesai -> EVENT_ENDED", async () => {
+    const a = await setup();
+    const staff = await createStaff(a.eo.token);
+    await assignedSinceYesterday(a.eo.token, a.eventId, [staff.id]);
+    await sql`UPDATE events SET date = now() - interval '2 days' WHERE id = ${a.eventId}`;
+    const res = await call("POST", `/staff/events/${a.eventId}/scan`, staff.token, { code: a.tickets[0].code });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("EVENT_ENDED");
+  });
+});

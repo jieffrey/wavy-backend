@@ -4,8 +4,9 @@ import { sql } from "../../db/client";
 import { ok, fail, type Result } from "../../types/result";
 import { rateLimit } from "../../utils/rate-limit";
 import { signStaff, type StaffActor } from "../../middleware/auth.middleware";
-import { publicKeys } from "../../utils/ticket-signing";
+import { publicKeys, verifyQr } from "../../utils/ticket-signing";
 import { syncScans, type SyncScan } from "./scan-sync";
+import { randomUUID } from "node:crypto";
 
 // API app mobile mode staff (PLAN-v3 §3.4). Staff hanya melihat event yang DITUGASKAN.
 
@@ -17,6 +18,18 @@ export type ManifestTicket = {
   status: "valid" | "scanned";
   scanned_at: Date | null;
   /** kategori seat: Section / Baris / Kursi */
+  seat_section: string | null;
+  seat_row: number | null;
+  seat_number: number | null;
+};
+
+type ScanView = {
+  code: string;
+  order_id: number;
+  event_id: number;
+  event_title: string;
+  category_name: string | null;
+  owner_name: string;
   seat_section: string | null;
   seat_row: number | null;
   seat_number: number | null;
@@ -153,6 +166,77 @@ export const staffService = {
       WHERE tc.event_id = ${eventId} GROUP BY tc.id ORDER BY tc.id
     `;
     return ok({ ...row, not_checked_in: row.tickets - row.checked_in, per_category });
+  },
+
+  // Scan online untuk mode staff di web: diputuskan server saat itu juga lewat aturan sinkron yang sama
+  // (first-scan-wins, penugasan, staff nonaktif), jadi scan ganda/ditolak tetap tercatat di Validasi EO.
+  async scanOnline(staff: StaffActor, eventId: number, input: { qr_code?: string; code?: string }) {
+    const access = await assignedEvent(staff, eventId);
+    if (!access.ok) return access;
+    if (access.data.ends_at.getTime() < Date.now()) return fail(400, "event already ended", "EVENT_ENDED");
+    if (input.qr_code) {
+      const check = verifyQr(input.qr_code);
+      if (!check.ok) return fail(400, "invalid QR code", "INVALID_QR", { reason: check.reason });
+    }
+    const [ticket] = await sql<ScanView[]>`
+      SELECT t.code, t.order_id, o.event_id, e.title AS event_title, tc.name AS category_name,
+        COALESCE(NULLIF(t.holder_name, ''), NULLIF(c.name, ''), 'Pemilik tiket') AS owner_name,
+        s.section_key AS seat_section, s.row_no AS seat_row, s.seat_no AS seat_number
+      FROM tickets t
+      JOIN orders o ON o.id = t.order_id
+      JOIN events e ON e.id = o.event_id
+      JOIN customers c ON c.id = t.owner_id
+      LEFT JOIN ticket_categories tc ON tc.id = o.ticket_category_id
+      LEFT JOIN event_seats s ON s.id = t.seat_id
+      WHERE ${input.qr_code ? sql`t.qr_code = ${input.qr_code}` : sql`t.code = ${input.code ?? ""}`}
+    `;
+    if (!ticket) return fail(404, "ticket not found", "TICKET_NOT_FOUND");
+
+    const [res] = await syncScans({ id: staff.id, organizerId: staff.organizerId, deactivatedAt: staff.deactivatedAt }, "web", [
+      { client_scan_id: randomUUID(), ticket_code: ticket.code, event_id: eventId, scanned_at: new Date().toISOString() },
+    ]);
+    const { event_id: _e, event_title, ...view } = ticket;
+    if (res.status === "accepted") return ok({ result: "valid" as const, scanned_at: res.scanned_at, ticket: view });
+    switch (res.reason) {
+      case "already_scanned":
+      case "lost_first_scan":
+        return fail(409, "ticket already scanned", "ALREADY_SCANNED", { scanned_at: res.first_scanned_at ?? null });
+      case "wrong_event":
+      case "unknown_event":
+        return fail(409, "ticket belongs to another event", "WRONG_EVENT", { event_title });
+      case "revoked":
+        return fail(404, "ticket not found", "TICKET_NOT_FOUND");
+      case "staff_inactive":
+        return fail(403, "staff account is inactive", "STAFF_INACTIVE");
+      default:
+        return fail(403, "you are not assigned to this event", "NOT_ASSIGNED");
+    }
+  },
+
+  // Riwayat scan staff ini (diterima + ditolak), terbaru dulu; dipakai mode staff web.
+  async scans(staff: StaffActor, eventId?: number) {
+    const rows = await sql<
+      { code: string; status: "valid" | "rejected"; reason: string | null; at: Date; event_id: number; event_title: string; category_name: string | null; owner_name: string | null; device: string }[]
+    >`
+      SELECT * FROM (
+        SELECT t.code, 'valid' AS status, NULL AS reason, t.scanned_at AS at, e.id AS event_id, e.title AS event_title,
+          tc.name AS category_name, COALESCE(NULLIF(t.holder_name, ''), NULLIF(c.name, '')) AS owner_name, t.scanned_device AS device
+        FROM tickets t
+        JOIN orders o ON o.id = t.order_id
+        JOIN events e ON e.id = o.event_id
+        JOIN customers c ON c.id = t.owner_id
+        LEFT JOIN ticket_categories tc ON tc.id = o.ticket_category_id
+        WHERE t.scanned_by_staff = ${staff.id} AND t.is_scanned
+        UNION ALL
+        SELECT sc.ticket_code, 'rejected', sc.reason, sc.scanned_at, e.id, e.title, NULL, NULL, sc.device_id
+        FROM scan_conflicts sc JOIN events e ON e.id = sc.event_id
+        WHERE sc.scanned_by_staff = ${staff.id}
+      ) x
+      WHERE ${eventId === undefined ? sql`true` : sql`x.event_id = ${eventId}`}
+      ORDER BY x.at DESC
+      LIMIT 100
+    `;
+    return ok(rows);
   },
 
   async sync(staff: StaffActor, deviceId: string, scans: SyncScan[]) {
