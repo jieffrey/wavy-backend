@@ -6,6 +6,7 @@ import { ticketService } from "./ticket.service";
 import { transferSchema } from "./ticket.schema";
 
 export const ticketController = {
+  activities: async (c: Context<AppEnv>) => respond(c)(await ticketService.activities(c.get("customerId"))),
   list: async (c: Context<AppEnv>) => respond(c)(await ticketService.list(c.get("customerId"))),
   get: async (c: Context<AppEnv>) =>
     respond(c)(await ticketService.get(c.get("customerId"), Number(c.req.param("id")))),
