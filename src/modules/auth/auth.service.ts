@@ -3,6 +3,7 @@ import { sql } from "../../db/client";
 import { sendOtpEmail } from "../../utils/email";
 import { rateLimit } from "../../utils/rate-limit";
 import { ok, fail, type Result } from "../../types/result";
+import { profileCompleteSql } from "../../utils/profile-completion";
 
 type CustomerRow = { id: number; name: string | null; email: string };
 type OtpRow = { id: number; expires_at: Date };
@@ -12,6 +13,8 @@ export type OtpData = {
   customer: { id: number; name: string | null; email: string };
   /** true = akun baru / nama belum diisi; klien menampilkan langkah "isi nama" lalu PATCH /me */
   needs_name: boolean;
+  /** false = akun baru / data wajib belum lengkap; app mobile menampilkan Lengkapi Profil (migration 025) */
+  profile_complete: boolean;
 };
 
 const sign = (payload: object) => jwt.sign(payload, process.env.JWT_SECRET!, { expiresIn: "24h" });
@@ -61,13 +64,16 @@ export const authService = {
     `;
     if (!otp) return fail(401, "invalid OTP code");
 
-    const [customer] = await sql<(CustomerRow & { deactivated_at: Date | null })[]>`SELECT * FROM customers WHERE email = ${email}`;
+    const [customer] = await sql<(CustomerRow & { deactivated_at: Date | null; profile_complete: boolean })[]>`
+      SELECT id, name, email, deactivated_at, ${profileCompleteSql()} AS profile_complete FROM customers WHERE email = ${email}
+    `;
     if (customer?.deactivated_at) return fail(403, "this account has been deactivated", "ACCOUNT_DEACTIVATED");
     await sql`UPDATE otp_codes SET used = true WHERE id = ${otp.id}`;
     return ok({
       access_token: sign({ customer_id: customer.id }),
       customer: { id: customer.id, name: customer.name, email: customer.email },
       needs_name: !customer.name?.trim(),
+      profile_complete: customer.profile_complete,
     });
   },
 

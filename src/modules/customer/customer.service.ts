@@ -1,7 +1,7 @@
 import { sql } from "../../db/client";
 import { ok, fail, type Result } from "../../types/result";
 import type { z } from "zod";
-import type { createOrderSchema, preferencesSchema, profileSchema } from "./customer.schema";
+import type { completeProfileSchema, createOrderSchema, preferencesSchema, profileSchema } from "./customer.schema";
 import { expireByCategory, expireByCustomer, expireOrder } from "../../utils/order-expiry";
 import { midtrans, midtransConfig, MidtransError } from "../payment/midtrans.client";
 import { applyMidtransStatus, isSettled } from "../payment/payment.service";
@@ -13,6 +13,7 @@ import { queueOrderEmail } from "../notification/email.service";
 import { effectiveWaOrders, effectiveWaReminders } from "../../utils/notify-prefs";
 import { attachHolds, claimHeldSeats, releaseOrderSeats, rollbackOnFail } from "../venue/seat.service";
 import { orderFees } from "../../utils/order-fees";
+import { profileCompleteSql } from "../../utils/profile-completion";
 
 type CategoryRow = CategoryWindow & {
   id: number;
@@ -66,6 +67,7 @@ export type CustomerRefund = {
 };
 type OrderInput = z.output<typeof createOrderSchema>;
 type ProfileInput = z.output<typeof profileSchema>;
+type CompleteProfileInput = z.output<typeof completeProfileSchema>;
 type PreferencesInput = z.output<typeof preferencesSchema>;
 /** Halaman Pengaturan (migration 014; default WA mengikuti persetujuan checkout, migration 016). */
 export type Preferences = {
@@ -94,6 +96,10 @@ type ProfileRow = {
   birth_date: string | null;
   gender: "L" | "P" | null;
   avatar_url: string | null;
+  /** migration 025: Lengkapi Profil sudah selesai & data wajibnya masih ada (dihitung server) */
+  profile_complete: boolean;
+  /** persetujuan opsional info event & promo */
+  marketing_opt_in: boolean;
   /** NIK utuh; tidak pernah dikirim (profileOf menggantinya dengan versi tersamar) */
   id_number: string;
 };
@@ -124,7 +130,7 @@ const profileColumns = () => sql`
      WHERE o.customer_id = customers.id AND o.gender IN ('L', 'P')
      ORDER BY o.created_at DESC LIMIT 1)
   ) AS gender,
-  avatar_url, id_number
+  avatar_url, id_number, marketing_opt_in, ${profileCompleteSql()} AS profile_complete
 `;
 
 // nama lengkap -> depan (kata pertama) + belakang (sisanya); sama dengan backfill di migration 003
@@ -426,6 +432,41 @@ export const customerService = {
       WHERE id = ${customerId}
       RETURNING ${profileColumns()}
     `;
+    if (!c) return fail(404, "customer not found");
+    return ok(profileOf(c));
+  },
+
+  // Lengkapi Profil (akun baru, mobile): data wajib + persetujuan dalam satu transaksi. Status lengkap
+  // (profile_completed_at) hanya diisi di sini, setelah validasi server; klien tidak bisa mengirimnya.
+  async completeProfile(customerId: number, input: CompleteProfileInput): Promise<Result<Profile>> {
+    const first = input.first_name;
+    const last = input.last_name?.trim() || null;
+    const keep = <T>(v: T | undefined, column: string) => (v === undefined ? sql(column) : v);
+    const c = await sql.begin(async (tx) => {
+      const [row] = await tx<ProfileRow[]>`
+        UPDATE customers SET
+          name = ${last ? `${first} ${last}` : first},
+          first_name = ${first},
+          last_name = ${last},
+          birth_date = ${input.birth_date},
+          phone = ${input.phone},
+          gender = ${keep(input.gender, "gender")},
+          avatar_url = ${keep(input.avatar_url, "avatar_url")},
+          marketing_opt_in = ${input.marketing_opt_in},
+          profile_completed_at = COALESCE(profile_completed_at, now())
+        WHERE id = ${customerId}
+        RETURNING id
+      `;
+      if (!row) return null;
+      await tx`
+        INSERT INTO customer_consents (customer_id, consent_type, granted, version) VALUES
+          (${customerId}, 'terms', true, ${TERMS_VERSION}),
+          (${customerId}, 'data_processing', true, ${PRIVACY_VERSION}),
+          (${customerId}, 'marketing', ${input.marketing_opt_in}, null)
+      `;
+      const [full] = await tx<ProfileRow[]>`SELECT ${profileColumns()} FROM customers WHERE id = ${customerId}`;
+      return full;
+    });
     if (!c) return fail(404, "customer not found");
     return ok(profileOf(c));
   },
