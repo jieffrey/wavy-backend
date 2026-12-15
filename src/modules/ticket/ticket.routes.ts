@@ -12,6 +12,8 @@ const ticketRoutes = new Hono<AppEnv>();
 // publik: public key Ed25519 untuk verifikasi QR offline di app staff (didaftarkan sebelum /tickets/:id)
 ticketRoutes.get("/tickets/public-key", (c) => c.json({ keys: publicKeys() }));
 ticketRoutes.get("/tickets", customerAuth, ticketController.list);
+// Aktivitas Tiket (mobile): pembelian + transfer keluar/masuk
+ticketRoutes.get("/me/ticket-activities", customerAuth, ticketController.activities);
 ticketRoutes.get("/tickets/:id", customerAuth, ticketController.get);
 ticketRoutes.post(
   "/tickets/:id/transfer",
