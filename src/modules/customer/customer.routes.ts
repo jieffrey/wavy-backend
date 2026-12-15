@@ -2,9 +2,11 @@ import { Hono } from "hono";
 import { zValidator } from "@hono/zod-validator";
 import type { AppEnv } from "../../middleware/auth.middleware";
 import { customerAuth } from "../../middleware/auth.middleware";
-import { errorBody, respond } from "../../types/result";
+import { errorBody, respond, validBody } from "../../types/result";
 import { uploadService } from "../upload/upload.service";
-import { createOrderSchema, preferencesSchema, profileSchema } from "./customer.schema";
+import { createOrderSchema, deactivateSchema, deactivateVerifySchema, preferencesSchema, profileSchema } from "./customer.schema";
+import { deactivationService } from "./deactivation.service";
+import type { z } from "zod";
 import { customerController } from "./customer.controller";
 
 const customerRoutes = new Hono<AppEnv>();
@@ -71,6 +73,41 @@ customerRoutes.patch(
   customerController.updatePreferences
 );
 // tanda tangan upload foto profil ke Cloudinary (file dikirim langsung dari browser; secret tetap di server)
+// Hapus Akun (mobile): verifikasi OTP email akun -> confirm_token -> nonaktifkan. Detail di deactivation.service.ts.
+customerRoutes.post(
+  "/me/deactivate/verify",
+  customerAuth,
+  zValidator<typeof deactivateVerifySchema, "json", AppEnv, string>("json", deactivateVerifySchema, (result, c) => {
+    if (result.success) return;
+    const first = result.error.issues[0];
+    const field = first?.path.join(".");
+    return c.json(
+      errorBody(field ? `${field}: ${first.message}` : "invalid request body", "VALIDATION_ERROR", field ? { field } : undefined),
+      400
+    );
+  }),
+  async (c) => {
+    const body = validBody<z.output<typeof deactivateVerifySchema>>(c);
+    return respond(c)(await deactivationService.verify(c.get("customerId"), body.email, body.code));
+  }
+);
+customerRoutes.post(
+  "/me/deactivate",
+  customerAuth,
+  zValidator<typeof deactivateSchema, "json", AppEnv, string>("json", deactivateSchema, (result, c) => {
+    if (result.success) return;
+    const first = result.error.issues[0];
+    const field = first?.path.join(".");
+    return c.json(
+      errorBody(field ? `${field}: ${first.message}` : "invalid request body", "VALIDATION_ERROR", field ? { field } : undefined),
+      400
+    );
+  }),
+  async (c) => {
+    const body = validBody<z.output<typeof deactivateSchema>>(c);
+    return respond(c)(await deactivationService.deactivate(c.get("customerId"), body.confirm_token));
+  }
+);
 customerRoutes.post("/me/avatar/sign", customerAuth, (c) => respond(c)(uploadService.sign("avatar")));
 
 export default customerRoutes;
