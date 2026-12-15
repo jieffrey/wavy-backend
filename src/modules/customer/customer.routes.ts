@@ -4,8 +4,9 @@ import type { AppEnv } from "../../middleware/auth.middleware";
 import { customerAuth } from "../../middleware/auth.middleware";
 import { errorBody, respond, validBody } from "../../types/result";
 import { uploadService } from "../upload/upload.service";
-import { createOrderSchema, deactivateSchema, deactivateVerifySchema, preferencesSchema, profileSchema } from "./customer.schema";
+import { completeProfileSchema, createOrderSchema, deactivateSchema, deactivateVerifySchema, preferencesSchema, profileSchema } from "./customer.schema";
 import { deactivationService } from "./deactivation.service";
+import { customerService } from "./customer.service";
 import type { z } from "zod";
 import { customerController } from "./customer.controller";
 
@@ -54,6 +55,24 @@ customerRoutes.patch(
     );
   }),
   customerController.updateProfile
+);
+// Lengkapi Profil (akun baru, mobile): data wajib + persetujuan; status lengkap diisi server
+customerRoutes.post(
+  "/me/complete-profile",
+  customerAuth,
+  zValidator<typeof completeProfileSchema, "json", AppEnv, string>("json", completeProfileSchema, (result, c) => {
+    if (result.success) return;
+    const first = result.error.issues[0];
+    const field = first?.path.join(".");
+    return c.json(
+      errorBody(field ? `${field}: ${first.message}` : first?.message ?? "invalid request body", "VALIDATION_ERROR", field ? { field } : undefined),
+      400
+    );
+  }),
+  async (c) => {
+    const body = validBody<z.output<typeof completeProfileSchema>>(c);
+    return respond(c)(await customerService.completeProfile(c.get("customerId"), body));
+  }
 );
 customerRoutes.get("/me/level", customerAuth, customerController.level);
 // halaman Pengaturan: notifikasi (WA/email × pesanan/pengingat) dan tampilan (tema, bahasa, sidebar)

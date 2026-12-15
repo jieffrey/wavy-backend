@@ -67,6 +67,20 @@ const isValidDate = (s: string) => {
   return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 };
 
+const profileBirthDate = z
+  .string({ required_error: "birth_date is required" })
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "birth_date must be YYYY-MM-DD")
+  .refine(isValidDate, "birth_date is not a valid date")
+  .refine((s) => s >= "1900-01-01", "birth_date must be on or after 1900-01-01")
+  .refine((s) => s <= new Date().toISOString().slice(0, 10), "birth_date cannot be in the future");
+
+// hanya hasil upload Cloudinary (POST /me/avatar/sign), bukan URL bebas
+const avatarUrlField = z
+  .string()
+  .trim()
+  .max(500, "avatar_url must be at most 500 characters")
+  .regex(/^https:\/\/res\.cloudinary\.com\/[^\s]+$/, "avatar_url must be a Cloudinary image URL");
+
 // PATCH /me — dua bentuk:
 // 1. langkah "isi nama" setelah OTP: { name } (nama lengkap, dipecah jadi depan/belakang di service)
 // 2. halaman Informasi Personal: { first_name, last_name?, phone?, birth_date?, gender?, avatar_url? }
@@ -87,23 +101,9 @@ export const profileSchema = z
       .max(30, "phone must be at most 30 characters")
       .regex(/^[0-9+\-\s]*$/, "phone may only contain digits, +, - and spaces")
       .optional(),
-    birth_date: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/, "birth_date must be YYYY-MM-DD")
-      .refine(isValidDate, "birth_date is not a valid date")
-      .refine((s) => s >= "1900-01-01", "birth_date must be on or after 1900-01-01")
-      .refine((s) => s <= new Date().toISOString().slice(0, 10), "birth_date cannot be in the future")
-      .nullable()
-      .optional(),
+    birth_date: profileBirthDate.nullable().optional(),
     gender: z.enum(["L", "P"], { invalid_type_error: "gender must be L or P" }).nullable().optional(),
-    // hanya hasil upload Cloudinary (POST /me/avatar/sign), bukan URL bebas
-    avatar_url: z
-      .string()
-      .trim()
-      .max(500, "avatar_url must be at most 500 characters")
-      .regex(/^https:\/\/res\.cloudinary\.com\/[^\s]+$/, "avatar_url must be a Cloudinary image URL")
-      .nullable()
-      .optional(),
+    avatar_url: avatarUrlField.nullable().optional(),
   })
   .extend({
     // NIK (aturan sama dengan checkout); "" = hapus dari profil. Respons hanya memuat versi tersamar.
@@ -136,3 +136,27 @@ export const deactivateVerifySchema = z.object({
   code: z.string().regex(/^[0-9]{6}$/, "code must be 6 digits"),
 });
 export const deactivateSchema = z.object({ confirm_token: z.string().min(1, "confirm_token is required") });
+
+// POST /me/complete-profile — Lengkapi Profil akun baru (mobile). Nama depan, tanggal lahir, nomor telepon
+// & dua persetujuan wajib; nama belakang, jenis kelamin, foto & info promo opsional.
+// Telepon = format internasional tanpa "+" (kode negara + nomor, 7-15 digit; "+62 812-..." ikut dinormalisasi).
+export const completeProfileSchema = z
+  .object({
+    first_name: z
+      .string({ required_error: "first_name is required" })
+      .trim()
+      .min(1, "first_name is required")
+      .max(40, "first_name must be at most 40 characters"),
+    last_name: z.string().trim().max(39, "last_name must be at most 39 characters").optional(),
+    birth_date: profileBirthDate,
+    phone: z
+      .string({ required_error: "phone is required" })
+      .transform((v) => v.replace(/[\s\-().]/g, "").replace(/^\+/, ""))
+      .pipe(z.string().regex(/^[1-9][0-9]{6,14}$/, "phone must be an international number (country code + number)")),
+    gender: z.enum(["L", "P"], { invalid_type_error: "gender must be L or P" }).nullable().optional(),
+    avatar_url: avatarUrlField.optional(),
+    agree_terms: z.literal(true, { errorMap: () => ({ message: "terms must be accepted" }) }),
+    agree_data: z.literal(true, { errorMap: () => ({ message: "data processing must be accepted" }) }),
+    marketing_opt_in: z.boolean().optional().default(false),
+  })
+  .strict();
