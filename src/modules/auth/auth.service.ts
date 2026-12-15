@@ -25,7 +25,10 @@ export const authService = {
       WHERE purpose = 'customer_login' AND email = ${email} AND created_at > LOCALTIMESTAMP - interval '5 minutes'
     `;
     if (recent.c >= 3) return fail(429, "too many OTP requests, try again later");
-    const [existing] = await sql<CustomerRow[]>`SELECT id FROM customers WHERE email = ${email}`;
+    const [existing] = await sql<(CustomerRow & { deactivated_at: Date | null })[]>`
+      SELECT id, deactivated_at FROM customers WHERE email = ${email}
+    `;
+    if (existing?.deactivated_at) return fail(403, "this account has been deactivated", "ACCOUNT_DEACTIVATED");
     if (!existing) {
       await sql`INSERT INTO customers (email) VALUES (${email})`;
     }
@@ -58,8 +61,9 @@ export const authService = {
     `;
     if (!otp) return fail(401, "invalid OTP code");
 
+    const [customer] = await sql<(CustomerRow & { deactivated_at: Date | null })[]>`SELECT * FROM customers WHERE email = ${email}`;
+    if (customer?.deactivated_at) return fail(403, "this account has been deactivated", "ACCOUNT_DEACTIVATED");
     await sql`UPDATE otp_codes SET used = true WHERE id = ${otp.id}`;
-    const [customer] = await sql<CustomerRow[]>`SELECT * FROM customers WHERE email = ${email}`;
     return ok({
       access_token: sign({ customer_id: customer.id }),
       customer: { id: customer.id, name: customer.name, email: customer.email },

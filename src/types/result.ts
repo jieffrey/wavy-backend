@@ -61,7 +61,9 @@ export type ErrorCode =
   | "NOT_SEAT_CATEGORY"
   | "REFUND_NOT_REQUIRED"
   | "SLUG_TAKEN"
-  | "SLUG_LOCKED";
+  | "SLUG_LOCKED"
+  | "ACCOUNT_DEACTIVATED"
+  | "EMAIL_MISMATCH";
 
 export type Result<T> =
   | { ok: true; data: T }

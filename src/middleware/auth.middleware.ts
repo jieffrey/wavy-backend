@@ -54,6 +54,10 @@ export const signBackstage = (role: "admin" | "organizer", id: number) =>
 export const customerAuth = createMiddleware<AppEnv>(async (c, next) => {
   const id = claims(c)?.customer_id as number | undefined;
   if (!id) return c.json({ error: "unauthorized" }, 401);
+  // akun yang sudah dinonaktifkan (migration 023): token lama langsung tidak berlaku
+  const [customer] = await sql<{ deactivated_at: Date | null }[]>`SELECT deactivated_at FROM customers WHERE id = ${id}`;
+  if (!customer) return c.json({ error: "unauthorized" }, 401);
+  if (customer.deactivated_at) return deny(c, 401, "this account has been deactivated", "ACCOUNT_DEACTIVATED");
   c.set("customerId", id);
   await next();
 });

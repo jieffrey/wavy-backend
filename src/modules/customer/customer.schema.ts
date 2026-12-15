@@ -129,3 +129,10 @@ export const preferencesSchema = z
   .partial()
   .strict()
   .refine((d) => Object.keys(d).length > 0, { message: "at least one preference is required" });
+
+// Penonaktifan akun (deactivation.service.ts). Email dinormalisasi sama dengan auth.schema.
+export const deactivateVerifySchema = z.object({
+  email: z.string().trim().toLowerCase().email("email is not valid"),
+  code: z.string().regex(/^[0-9]{6}$/, "code must be 6 digits"),
+});
+export const deactivateSchema = z.object({ confirm_token: z.string().min(1, "confirm_token is required") });
