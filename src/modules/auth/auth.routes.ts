@@ -73,16 +73,29 @@ authRoutes.get("/google/done", (c) => {
   c.header("Referrer-Policy", "no-referrer");
   const href = escapeHtml(intentUrl(plainAppUrl(app)));
   return c.html(`<!doctype html>
-<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Wavy</title>
-<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;background:#fff;color:#1b1b2f}
-main{text-align:center;padding:24px;max-width:360px}h1{font-size:22px;margin:0 0 8px}p{color:#5b5b70;line-height:1.5;margin:0}
-a{display:inline-block;margin-top:20px;padding:14px 28px;border-radius:12px;background:#2563eb;color:#fff;font-weight:600;text-decoration:none}
-small{display:block;margin-top:16px;color:#5b5b70;line-height:1.5}</style>
-</head><body><main><h1>${ok ? "Login berhasil" : "Login belum berhasil"}</h1>
-<p>Kembali ke aplikasi Wavy untuk melanjutkan.</p>
-<a href="${href}" data-redirect="${href}">Kembali ke Wavy</a>
-<small>Atau tutup halaman ini dengan tombol ✕ di kiri atas.</small></main></body></html>`);
+<html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1C2654"><title>Wavy</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{min-height:100vh;display:flex;flex-direction:column;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#1C2654;color:#fff}
+header{padding:28px 24px 0;text-align:center;font-weight:800;font-size:22px;letter-spacing:.2px}
+header span{color:#FF5470}
+.hero{flex:1;display:flex;align-items:center;justify-content:center;padding:24px}
+.badge{width:88px;height:88px;border-radius:50%;background:${ok ? "#FF5470" : "#FF8A3D"};display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 14px rgba(255,255,255,.08)}
+.sheet{background:#fff;color:#1b1b2f;border-radius:28px 28px 0 0;padding:28px 24px calc(28px + env(safe-area-inset-bottom));text-align:center}
+h1{font-size:22px;margin:0 0 8px}p{color:#5b5b70;line-height:1.55;margin:0;font-size:15px}
+a.btn{display:block;margin-top:22px;padding:15px;border-radius:12px;background:#2563EB;color:#fff;font-weight:700;font-size:16px;text-decoration:none}
+small{display:block;margin-top:14px;color:#8a8aa0;font-size:13px;line-height:1.5}
+</style></head><body>
+<header>Wavy<span>.</span></header>
+<div class="hero"><div class="badge">${ok
+    ? '<svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>'
+    : '<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path d="M12 7v6M12 17h.01"/></svg>'}</div></div>
+<div class="sheet"><h1>${ok ? "Tinggal satu langkah lagi!" : "Login belum berhasil"}</h1>
+<p>${ok ? "Ketuk tombol di bawah untuk kembali ke aplikasi Wavy dan menyelesaikan login." : "Kembali ke aplikasi Wavy untuk mencoba lagi."}</p>
+<a class="btn" href="${href}" data-redirect="${href}">Kembali ke Wavy</a>
+<small>Atau tutup halaman ini dengan tombol ✕ di kiri atas.</small></div>
+</body></html>`);
 });
 
 authRoutes.get("/google/start", (c) => {
@@ -117,6 +130,21 @@ authRoutes.get("/google/callback", async (c) => {
   const code = c.req.query("code");
   // pengguna membatalkan di halaman Google
   if (!code) return fail("GOOGLE_CANCELLED");
+  // App dengan id sesi: langsung kembali ke app tanpa menunggu tukar kode ke Google (beberapa detik lewat
+  // ngrok). Jeda itu bisa membuat Chrome Android menganggap redirect tidak lagi berasal dari ketukan pengguna
+  // sehingga app tidak terbuka. Hasilnya menyusul lewat GET /auth/google/poll.
+  if (session && !/^https?:/i.test(redirect)) {
+    const sid = session;
+    const callbackUrl = googleCallbackUrl(c.req.url);
+    void (async () => {
+      const google = await exchangeGoogleCode(code, callbackUrl).catch(() => null);
+      if (!google) return putGoogleResult(sid, { error: "GOOGLE_FAILED" });
+      const res = await authService.loginWithGoogle(google).catch(() => null);
+      if (!res?.ok) return putGoogleResult(sid, { error: res?.code ?? "GOOGLE_FAILED" });
+      putGoogleResult(sid, { access_token: res.data.access_token, profile_complete: res.data.profile_complete });
+    })();
+    return toClient(c, back(redirect, { status: "pending" }), true);
+  }
   const google = await exchangeGoogleCode(code, googleCallbackUrl(c.req.url)).catch(() => null);
   if (!google) return fail("GOOGLE_FAILED");
   const res = await authService.loginWithGoogle(google);
