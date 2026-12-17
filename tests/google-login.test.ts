@@ -6,13 +6,10 @@ import { sql } from "./helpers";
 // GET tanpa mengikuti redirect, supaya Location bisa diperiksa
 const get = (path: string) => server.fetch(new Request(`http://wavy.test/api/v1${path}`, { redirect: "manual" }));
 const APP = "exp://192.168.1.5:8081/--/auth/google";
-// tujuan kembali: Location (web) atau data-redirect di halaman "Kembali ke Wavy" (app)
+// tujuan kembali: Location (web & iOS langsung 302 ke app)
 async function target(res: Response): Promise<URL> {
-  const loc = res.headers.get("location");
-  if (loc) return new URL(loc);
-  const html = await res.text();
-  const m = html.match(/data-redirect="([^"]+)"/);
-  return new URL(m![1].replace(/&amp;/g, "&"));
+  expect(res.status).toBe(302);
+  return new URL(res.headers.get("location")!);
 }
 const idToken = (claims: Record<string, unknown>) =>
   `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`;
@@ -74,8 +71,7 @@ describe("login Google", () => {
     const email = `g${Date.now()}@gmail.com`;
     mockGoogle(valid(email.toUpperCase()));
     const res = await get(`/auth/google/callback?code=abc&state=${stateFor()}`);
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toContain("text/html");
+    // iOS / tanpa user-agent Android: redirect 302 langsung ke skema app
     const loc = await target(res);
     expect(loc.href.startsWith(APP)).toBe(true);
     const token = loc.searchParams.get("token")!;
@@ -92,7 +88,7 @@ describe("login Google", () => {
     expect(rows[0].name).toBe("Nadia Putri");
   });
 
-  test("poll: hasil login diambil app lewat id sesi (sekali ambil); halaman Android tanpa deep link", async () => {
+  test("poll: hasil login diambil app lewat id sesi (sekali ambil); Android langsung kembali lewat intent://", async () => {
     const session = "s".repeat(10) + Date.now().toString(36).padEnd(30, "x");
     const start = await get(`/auth/google/start?redirect=${encodeURIComponent(APP)}&session=${session}`);
     const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
@@ -104,12 +100,20 @@ describe("login Google", () => {
         headers: { "user-agent": "Mozilla/5.0 (Linux; Android 14) Chrome/131 Mobile" },
       })
     );
-    const html = await cb.text();
-    // Android: tanpa deep link / intent (app memantau /poll dan menutup tab sendiri)
-    expect(html).not.toContain("intent://");
+    // Android: langsung 302 ke intent:// (Chrome membuka app sendiri), cadangannya halaman /google/done tanpa token
+    expect(cb.status).toBe(302);
+    const loc = cb.headers.get("location")!;
+    expect(loc.startsWith("intent://192.168.1.5:8081/--/auth/google?")).toBe(true);
+    expect(loc).toContain("#Intent;scheme=exp;S.browser_fallback_url=");
+    const fallback = new URL(decodeURIComponent(loc.split("S.browser_fallback_url=")[1].split(";")[0]));
+    expect(fallback.href.startsWith("https://api.wavy.test/api/v1/auth/google/done?")).toBe(true);
+    expect(fallback.href).not.toContain("token");
+    const done = await get(fallback.pathname.replace("/api/v1", "") + fallback.search);
+    const html = await done.text();
+    expect(html).toContain("Login berhasil");
+    expect(html).toContain('href="intent://192.168.1.5:8081/--/auth/google#Intent;scheme=exp;end"');
     expect(html).not.toContain("<script");
-    expect(html).toContain("tombol ✕");
-    expect(html).toContain("Tutup halaman ini");
+    expect((await get(`/auth/google/done?ok=1&app=${encodeURIComponent("https://evil.example/x")}`)).status).toBe(404);
 
     const first = await get(`/auth/google/poll?session=${session}`);
     const body = (await first.json()) as any;
