@@ -6,6 +6,14 @@ import { sql } from "./helpers";
 // GET tanpa mengikuti redirect, supaya Location bisa diperiksa
 const get = (path: string) => server.fetch(new Request(`http://wavy.test/api/v1${path}`, { redirect: "manual" }));
 const APP = "exp://192.168.1.5:8081/--/auth/google";
+// tujuan kembali: Location (web) atau data-redirect di halaman "Kembali ke Wavy" (app)
+async function target(res: Response): Promise<URL> {
+  const loc = res.headers.get("location");
+  if (loc) return new URL(loc);
+  const html = await res.text();
+  const m = html.match(/data-redirect="([^"]+)"/);
+  return new URL(m![1].replace(/&amp;/g, "&"));
+}
 const idToken = (claims: Record<string, unknown>) =>
   `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig`;
 
@@ -45,6 +53,13 @@ describe("login Google", () => {
     expect(loc.searchParams.get("redirect_uri")).toBe("https://api.wavy.test/api/v1/auth/google/callback");
     expect(loc.searchParams.get("state")).toBeTruthy();
 
+    // web Wavy tetap redirect 302 biasa
+    process.env.WEB_URL = "https://wavy.example";
+    mockGoogle(valid(`w${Date.now()}@gmail.com`));
+    const web = await get(`/auth/google/callback?code=w&state=${stateFor("https://wavy.example/auth/google")}`);
+    expect(web.status).toBe(302);
+    expect(new URL(web.headers.get("location")!).searchParams.get("token")).toBeTruthy();
+
     const evil = await get(`/auth/google/start?redirect=${encodeURIComponent("https://evil.example/steal")}`);
     expect(evil.status).toBe(400);
   });
@@ -52,15 +67,16 @@ describe("login Google", () => {
   test("start tanpa konfigurasi -> kembali ke app dengan GOOGLE_NOT_CONFIGURED", async () => {
     delete process.env.GOOGLE_CLIENT_ID;
     const res = await get(`/auth/google/start?redirect=${encodeURIComponent(APP)}`);
-    expect(new URL(res.headers.get("location")!).searchParams.get("error")).toBe("GOOGLE_NOT_CONFIGURED");
+    expect((await target(res)).searchParams.get("error")).toBe("GOOGLE_NOT_CONFIGURED");
   });
 
   test("callback: akun baru dibuat dari profil Google, token dikirim ke app; login ulang memakai akun yang sama", async () => {
     const email = `g${Date.now()}@gmail.com`;
     mockGoogle(valid(email.toUpperCase()));
     const res = await get(`/auth/google/callback?code=abc&state=${stateFor()}`);
-    expect(res.status).toBe(302);
-    const loc = new URL(res.headers.get("location")!);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    const loc = await target(res);
     expect(loc.href.startsWith(APP)).toBe(true);
     const token = loc.searchParams.get("token")!;
     expect(loc.searchParams.get("profile_complete")).toBe("0");
@@ -79,25 +95,25 @@ describe("login Google", () => {
   test("callback menolak: email belum terverifikasi, audiens lain, akun nonaktif, state palsu, dibatalkan", async () => {
     mockGoogle(valid("x@gmail.com", { email_verified: false }));
     let res = await get(`/auth/google/callback?code=a&state=${stateFor()}`);
-    expect(new URL(res.headers.get("location")!).searchParams.get("error")).toBe("GOOGLE_FAILED");
+    expect((await target(res)).searchParams.get("error")).toBe("GOOGLE_FAILED");
     fetchSpy?.mockRestore();
 
     mockGoogle(valid("x@gmail.com", { aud: "lain" }));
     res = await get(`/auth/google/callback?code=a&state=${stateFor()}`);
-    expect(new URL(res.headers.get("location")!).searchParams.get("error")).toBe("GOOGLE_FAILED");
+    expect((await target(res)).searchParams.get("error")).toBe("GOOGLE_FAILED");
     fetchSpy?.mockRestore();
 
     const email = `off${Date.now()}@gmail.com`;
     await sql`INSERT INTO customers (email, deactivated_at) VALUES (${email}, now())`;
     mockGoogle(valid(email));
     res = await get(`/auth/google/callback?code=a&state=${stateFor()}`);
-    const loc = new URL(res.headers.get("location")!);
+    const loc = await target(res);
     expect(loc.searchParams.get("error")).toBe("ACCOUNT_DEACTIVATED");
     expect(loc.searchParams.get("token")).toBeNull();
 
     res = await get(`/auth/google/callback?code=a&state=palsu`);
     expect(res.status).toBe(400);
     res = await get(`/auth/google/callback?error=access_denied&state=${stateFor()}`);
-    expect(new URL(res.headers.get("location")!).searchParams.get("error")).toBe("GOOGLE_CANCELLED");
+    expect((await target(res)).searchParams.get("error")).toBe("GOOGLE_CANCELLED");
   });
 });
