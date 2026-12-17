@@ -4,6 +4,7 @@ import { sendOtpEmail } from "../../utils/email";
 import { rateLimit } from "../../utils/rate-limit";
 import { ok, fail, type Result } from "../../types/result";
 import { profileCompleteSql } from "../../utils/profile-completion";
+import type { GoogleProfile } from "../../utils/google-oauth";
 
 type CustomerRow = { id: number; name: string | null; email: string };
 type OtpRow = { id: number; expires_at: Date };
@@ -77,4 +78,33 @@ export const authService = {
     });
   },
 
+  // Masuk/daftar dengan akun Google (email terverifikasi Google). Email baru = akun dibuat dengan nama & foto
+  // Google; akun lama tetap dipakai (nama/foto hanya diisi bila masih kosong). Akun nonaktif ditolak.
+  async loginWithGoogle(google: GoogleProfile): Promise<Result<OtpData>> {
+    const [existing] = await sql<{ id: number; deactivated_at: Date | null }[]>`
+      SELECT id, deactivated_at FROM customers WHERE lower(email) = ${google.email}
+    `;
+    if (existing?.deactivated_at) return fail(403, "this account has been deactivated", "ACCOUNT_DEACTIVATED");
+    const name = google.name ? google.name.slice(0, 80) : null;
+    const avatar = google.picture && google.picture.length <= 500 ? google.picture : null;
+    if (!existing) {
+      await sql`INSERT INTO customers (email, name, avatar_url) VALUES (${google.email}, ${name}, ${avatar})`;
+    } else {
+      await sql`
+        UPDATE customers SET
+          name = COALESCE(NULLIF(btrim(name), ''), ${name}),
+          avatar_url = COALESCE(NULLIF(avatar_url, ''), ${avatar})
+        WHERE id = ${existing.id}
+      `;
+    }
+    const [customer] = await sql<(CustomerRow & { profile_complete: boolean })[]>`
+      SELECT id, name, email, ${profileCompleteSql()} AS profile_complete FROM customers WHERE lower(email) = ${google.email}
+    `;
+    return ok({
+      access_token: sign({ customer_id: customer.id }),
+      customer: { id: customer.id, name: customer.name, email: customer.email },
+      needs_name: !customer.name?.trim(),
+      profile_complete: customer.profile_complete,
+    });
+  },
 };
