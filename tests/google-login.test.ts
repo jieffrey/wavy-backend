@@ -92,6 +92,32 @@ describe("login Google", () => {
     expect(rows[0].name).toBe("Nadia Putri");
   });
 
+  test("poll: hasil login diambil app lewat id sesi (sekali ambil); halaman Android memakai intent://", async () => {
+    const session = "s".repeat(10) + Date.now().toString(36).padEnd(30, "x");
+    const start = await get(`/auth/google/start?redirect=${encodeURIComponent(APP)}&session=${session}`);
+    const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+    expect((await (await get(`/auth/google/poll?session=${session}`)).json()).status).toBe("pending");
+
+    mockGoogle(valid(`p${Date.now()}@gmail.com`));
+    const cb = await server.fetch(
+      new Request(`http://wavy.test/api/v1/auth/google/callback?code=x&state=${state}`, {
+        headers: { "user-agent": "Mozilla/5.0 (Linux; Android 14) Chrome/131 Mobile" },
+      })
+    );
+    const html = await cb.text();
+    expect(html).toContain('href="intent://192.168.1.5:8081/--/auth/google?token=');
+    expect(html).toContain("#Intent;scheme=exp;end");
+
+    const first = await get(`/auth/google/poll?session=${session}`);
+    const body = (await first.json()) as any;
+    expect(body.status).toBe("ok");
+    expect(jwt.verify(body.access_token, process.env.JWT_SECRET!)).toBeTruthy();
+    expect((await (await get(`/auth/google/poll?session=${session}`)).json()).status).toBe("pending");
+
+    expect((await get(`/auth/google/poll?session=pendek`)).status).toBe(400);
+    expect((await get(`/auth/google/start?redirect=${encodeURIComponent(APP)}&session=pendek`)).status).toBe(400);
+  });
+
   test("callback menolak: email belum terverifikasi, audiens lain, akun nonaktif, state palsu, dibatalkan", async () => {
     mockGoogle(valid("x@gmail.com", { email_verified: false }));
     let res = await get(`/auth/google/callback?code=a&state=${stateFor()}`);
