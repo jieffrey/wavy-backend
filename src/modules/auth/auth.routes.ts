@@ -30,34 +30,33 @@ const back = (redirect: string, params: Record<string, string>) => {
   return url.toString();
 };
 
-// Kembali ke klien. Web: redirect 302 biasa. App (wavy://, exp://): halaman "Kembali ke Wavy" yang mencoba
-// membuka deep link (di Android lewat intent://, yang lebih andal di Chrome) dan meminta pengguna menutup tab
-// bila app tidak terbuka otomatis. Saat tab ditutup, app mengambil hasilnya lewat GET /auth/google/poll
-// (id sesi dari app, dibawa di state), jadi login tetap selesai walau deep link diblokir browser.
+// Kembali ke klien. Web: redirect 302 biasa. App (wavy://, exp://): halaman kecil.
+// - iOS: membuka deep link (sesi browser iOS menangkapnya sendiri) + tombol Kembali ke Wavy.
+// - Android: TANPA deep link. Chrome tidak meneruskan redirect ke skema app, dan intent:// membuka beranda Expo Go
+//   (proyek ikut tertutup). Halaman ini meminta pengguna menutup tab dengan ✕; app lalu mengambil hasilnya
+//   lewat GET /auth/google/poll.
 const escapeHtml = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const androidIntent = (url: string) => {
-  const m = url.match(/^([a-z][a-z0-9+.-]*):\/\/(.*)$/i);
-  return m ? `intent://${m[2]}#Intent;scheme=${m[1]};end` : url;
-};
 const toClient = (c: Context<AppEnv>, url: string, ok: boolean) => {
   if (/^https?:/i.test(url)) return c.redirect(url);
   const android = /android/i.test(c.req.header("user-agent") ?? "");
-  const href = escapeHtml(android ? androidIntent(url) : url);
+  const href = escapeHtml(url);
   c.header("Cache-Control", "no-store");
   c.header("Referrer-Policy", "no-referrer");
   const title = ok ? "Login berhasil" : "Login belum berhasil";
+  const action = android
+    ? `<p class="wait">Tutup halaman ini dengan tombol ✕ di kiri atas.</p><small data-redirect="${href}">Wavy akan melanjutkan login otomatis setelah halaman ini ditutup.</small>`
+    : `<a id="back" href="${href}" data-redirect="${href}">Kembali ke Wavy</a>
+<script>setTimeout(function(){location.href=document.getElementById("back").getAttribute("href")},300);</script>`;
   return c.html(`<!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Wavy</title>
 <style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;background:#fff;color:#1b1b2f}
 main{text-align:center;padding:24px;max-width:360px}h1{font-size:22px;margin:0 0 8px}p{color:#5b5b70;line-height:1.5;margin:0}
+.wait{margin-top:20px;font-weight:600;color:#2f5bea}
 a{display:inline-block;margin-top:20px;padding:14px 28px;border-radius:12px;background:#2f5bea;color:#fff;font-weight:600;text-decoration:none}
 small{display:block;margin-top:20px;color:#5b5b70;line-height:1.5}</style>
-</head><body><main><h1>${title}</h1><p>Kembali ke aplikasi Wavy untuk melanjutkan.</p>
-<a id="back" href="${href}" data-redirect="${escapeHtml(url)}">Kembali ke Wavy</a>
-<small>Kalau aplikasi tidak terbuka, tutup halaman ini dengan tombol ✕ di kiri atas. Wavy akan melanjutkan login otomatis.</small></main>
-<script>setTimeout(function(){location.href=document.getElementById("back").getAttribute("href")},300);</script>
-</body></html>`);
+</head><body><main><h1>${title}</h1>${android ? "" : "<p>Kembali ke aplikasi Wavy untuk melanjutkan.</p>"}
+${action}</main></body></html>`);
 };
 
 authRoutes.get("/google/start", (c) => {

@@ -92,7 +92,7 @@ describe("login Google", () => {
     expect(rows[0].name).toBe("Nadia Putri");
   });
 
-  test("poll: hasil login diambil app lewat id sesi (sekali ambil); halaman Android memakai intent://", async () => {
+  test("poll: hasil login diambil app lewat id sesi (sekali ambil); halaman Android tanpa deep link", async () => {
     const session = "s".repeat(10) + Date.now().toString(36).padEnd(30, "x");
     const start = await get(`/auth/google/start?redirect=${encodeURIComponent(APP)}&session=${session}`);
     const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
@@ -105,8 +105,11 @@ describe("login Google", () => {
       })
     );
     const html = await cb.text();
-    expect(html).toContain('href="intent://192.168.1.5:8081/--/auth/google?token=');
-    expect(html).toContain("#Intent;scheme=exp;end");
+    // Android: tanpa deep link / intent (app memantau /poll dan menutup tab sendiri)
+    expect(html).not.toContain("intent://");
+    expect(html).not.toContain("<script");
+    expect(html).toContain("tombol ✕");
+    expect(html).toContain("Tutup halaman ini");
 
     const first = await get(`/auth/google/poll?session=${session}`);
     const body = (await first.json()) as any;
