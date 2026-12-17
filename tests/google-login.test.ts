@@ -110,13 +110,18 @@ describe("login Google", () => {
     expect(fallback.href).not.toContain("token");
     const done = await get(fallback.pathname.replace("/api/v1", "") + fallback.search);
     const html = await done.text();
-    expect(html).toContain("Login berhasil");
+    expect(html).toContain("Kembali ke Wavy");
     expect(html).toContain('href="intent://192.168.1.5:8081/--/auth/google#Intent;scheme=exp;end"');
     expect(html).not.toContain("<script");
     expect((await get(`/auth/google/done?ok=1&app=${encodeURIComponent("https://evil.example/x")}`)).status).toBe(404);
 
-    const first = await get(`/auth/google/poll?session=${session}`);
-    const body = (await first.json()) as any;
+    // tukar kode ke Google berjalan di belakang; hasilnya menyusul lewat /poll
+    expect(loc).not.toContain("token=");
+    let body: any = { status: "pending" };
+    for (let i = 0; i < 50 && body.status === "pending"; i++) {
+      await Bun.sleep(20);
+      body = await (await get(`/auth/google/poll?session=${session}`)).json();
+    }
     expect(body.status).toBe("ok");
     expect(jwt.verify(body.access_token, process.env.JWT_SECRET!)).toBeTruthy();
     expect((await (await get(`/auth/google/poll?session=${session}`)).json()).status).toBe("pending");
